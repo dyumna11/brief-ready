@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react'
-import { FileText } from 'lucide-react'
 
 function buildAllHighlightSegments(text, requirements, activeHighlightId) {
   if (!text) return [{ text: '', item: null }]
@@ -58,7 +57,6 @@ function buildAllHighlightSegments(text, requirements, activeHighlightId) {
       continue
     }
 
-    // Resolve overlaps: prefer active card, then shorter/more specific span, then Confirmed over Unclear
     covering.sort((a, b) => {
       const aActive = a.cardId === activeHighlightId ? 0 : 1
       const bActive = b.cardId === activeHighlightId ? 0 : 1
@@ -102,29 +100,24 @@ export default function ClientRequestPanel({
   let activeRefAssigned = false
 
   return (
-    <aside className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-        <div className="flex items-center gap-2">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
-            <FileText className="h-4 w-4" />
-          </div>
-          <h2 className="text-sm font-semibold text-slate-900">
-            Client Request
-          </h2>
-        </div>
+    <aside className="rounded-xl border border-[#E5E1D8] bg-white p-6">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E5E1D8] pb-3.5">
+        <h2 className="font-serif-editorial text-lg font-medium text-[#1C1B18]">
+          Client request
+        </h2>
 
         {/* Legend (colour + underline style + symbol for accessibility) */}
         <div className="flex items-center gap-2 text-[11px] font-medium">
-          <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-1.5 py-0.5 text-emerald-900 underline decoration-emerald-600 decoration-2 underline-offset-2">
+          <span className="inline-flex items-center gap-1 rounded bg-[#CBEAD4] px-2 py-0.5 text-[#164E2E] underline decoration-[#164E2E]/60 decoration-1 underline-offset-2">
             ✓ Confirmed
           </span>
-          <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-amber-900 underline decoration-amber-600 decoration-dashed decoration-2 underline-offset-2">
+          <span className="inline-flex items-center gap-1 rounded bg-[#F9E49E] px-2 py-0.5 text-[#5E4306] underline decoration-[#5E4306]/60 decoration-dashed decoration-1 underline-offset-2">
             ? Unclear
           </span>
         </div>
       </div>
 
-      <div className="mt-4 max-h-[calc(100vh-220px)] overflow-y-auto whitespace-pre-wrap text-sm leading-7 text-slate-700">
+      <div className="mt-4 max-h-[calc(100vh-220px)] overflow-y-auto whitespace-pre-wrap text-sm leading-7 text-[#1C1B18]">
         {segments.map((seg, idx) => {
           if (!seg.item) {
             return <span key={idx}>{seg.text}</span>
@@ -137,11 +130,11 @@ export default function ClientRequestPanel({
 
           const styleClass = isConfirmed
             ? isActive
-              ? 'bg-emerald-300/90 text-emerald-950 underline decoration-emerald-700 decoration-2 underline-offset-2 ring-2 ring-emerald-500/60'
-              : 'bg-emerald-100/80 text-emerald-950 underline decoration-emerald-600 decoration-2 underline-offset-2 hover:bg-emerald-200/90'
+              ? 'bg-[#A9DDB8] text-[#164E2E] underline decoration-[#164E2E] decoration-2 underline-offset-2 ring-1 ring-[#164E2E]/40'
+              : 'bg-[#CBEAD4] text-[#1C1B18] underline decoration-[#164E2E]/70 decoration-1 underline-offset-2 hover:bg-[#B8E2C4]'
             : isActive
-              ? 'bg-amber-300/90 text-amber-950 underline decoration-amber-700 decoration-dashed decoration-2 underline-offset-2 ring-2 ring-amber-500/60'
-              : 'bg-amber-100/80 text-amber-950 underline decoration-amber-600 decoration-dashed decoration-2 underline-offset-2 hover:bg-amber-200/90'
+              ? 'bg-[#F3D16A] text-[#5E4306] underline decoration-[#5E4306] decoration-dashed decoration-2 underline-offset-2 ring-1 ring-[#5E4306]/40'
+              : 'bg-[#F9E49E] text-[#1C1B18] underline decoration-[#5E4306]/70 decoration-dashed decoration-1 underline-offset-2 hover:bg-[#F5DA82]'
 
           return (
             <mark

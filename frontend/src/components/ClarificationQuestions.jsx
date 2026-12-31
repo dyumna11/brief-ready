@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Check, ChevronDown, ChevronUp, Copy, MessageSquareWarning } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, Copy } from 'lucide-react'
 
 const PRIORITY_BADGES = {
-  High: 'bg-rose-50 text-rose-700 ring-rose-200',
-  Medium: 'bg-amber-50 text-amber-800 ring-amber-200',
-  Low: 'bg-slate-100 text-slate-700 ring-slate-200',
+  High: 'border border-dashed border-[#C97B72] bg-white text-[#9E3C34]',
+  Medium: 'bg-[#F9E49E] text-[#5E4306]',
+  Low: 'bg-[#EFECE4] text-[#6B665C]',
 }
 
 export function buildClientQuestionsMessage(questions) {
@@ -58,26 +58,21 @@ export default function ClarificationQuestions({ questions, onAnswerQuestion }) 
   }
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-            <MessageSquareWarning className="h-4 w-4" />
-          </div>
-          <h2 className="text-base font-semibold text-slate-900">
-            Clarification Questions
-          </h2>
-        </div>
+    <section className="rounded-xl border border-[#E5E1D8] bg-white p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E5E1D8] pb-3.5">
+        <h2 className="font-serif-editorial text-lg font-medium text-[#1C1B18]">
+          Clarification questions
+        </h2>
 
         {questions.length > 0 && (
           <button
             type="button"
             onClick={handleCopyClientMessage}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#D5D0C5] bg-white px-3 py-1.5 text-xs font-medium text-[#1C1B18] transition hover:bg-[#F3EFE8]"
           >
             {copiedMsg ? (
               <>
-                <Check className="h-3.5 w-3.5 text-emerald-600" />
+                <Check className="h-3.5 w-3.5 text-[#164E2E]" />
                 Copied message
               </>
             ) : (
@@ -91,7 +86,7 @@ export default function ClarificationQuestions({ questions, onAnswerQuestion }) 
       </div>
 
       {questions.length === 0 ? (
-        <p className="mt-4 text-sm text-slate-600">
+        <p className="mt-4 text-sm text-[#6B665C]">
           No clarification questions needed.
         </p>
       ) : (
@@ -105,26 +100,26 @@ export default function ClarificationQuestions({ questions, onAnswerQuestion }) 
               return (
                 <li
                   key={q.id}
-                  className="rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3"
+                  className="rounded-lg border border-[#E5E1D8] bg-[#FAF8F4]/60 px-4 py-3"
                 >
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-xs font-bold text-slate-400">
+                        <span className="text-xs font-semibold text-[#8E897E]">
                           #{idx + 1}
                         </span>
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${
+                          className={`rounded px-2 py-0.5 text-[11px] font-medium ${
                             PRIORITY_BADGES[q.priority] || PRIORITY_BADGES.Medium
                           }`}
                         >
                           {q.priority}
                         </span>
-                        <span className="text-xs font-semibold text-indigo-700">
+                        <span className="text-xs font-medium text-[#6B665C]">
                           {q.parameter}
                         </span>
                       </div>
-                      <p className="mt-1 text-sm font-medium text-slate-900">
+                      <p className="mt-1.5 text-sm font-medium text-[#1C1B18]">
                         {q.question}
                       </p>
                     </div>
@@ -138,7 +133,7 @@ export default function ClarificationQuestions({ questions, onAnswerQuestion }) 
                         value={answers[q.id] || ''}
                         onChange={(e) => handleChange(q.id, e.target.value)}
                         placeholder={isDateQuestion ? 'Type text or pick date...' : 'Type answer...'}
-                        className="w-44 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                        className="w-44 rounded-md border border-[#D5D0C5] bg-white px-2.5 py-1.5 text-xs text-[#1C1B18] placeholder:text-[#8E897E] focus:border-[#1C1B18] focus:outline-none"
                       />
                       {isDateQuestion && (
                         <input
@@ -147,13 +142,13 @@ export default function ClarificationQuestions({ questions, onAnswerQuestion }) 
                           onChange={(e) => {
                             if (e.target.value) handleChange(q.id, e.target.value)
                           }}
-                          className="w-9 cursor-pointer rounded-lg border border-slate-300 bg-white px-1.5 py-1.5 text-xs text-slate-700 focus:border-indigo-500 focus:outline-none"
+                          className="w-9 cursor-pointer rounded-md border border-[#D5D0C5] bg-white px-1.5 py-1.5 text-xs text-[#1C1B18] focus:border-[#1C1B18] focus:outline-none"
                         />
                       )}
                       <button
                         type="submit"
                         disabled={!(answers[q.id] || '').trim()}
-                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md bg-[#1C1B18] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#2F2D28] disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Check className="h-3.5 w-3.5" />
                         Save
@@ -169,7 +164,7 @@ export default function ClarificationQuestions({ questions, onAnswerQuestion }) 
             <button
               type="button"
               onClick={() => setShowMore((prev) => !prev)}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-[#D5D0C5] bg-white px-3 py-1.5 text-xs font-medium text-[#1C1B18] transition hover:bg-[#F3EFE8]"
             >
               {showMore ? (
                 <>

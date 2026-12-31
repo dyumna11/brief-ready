@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Check, Pencil, Plus, ShieldAlert, ThumbsDown, ThumbsUp, UserCheck, X } from 'lucide-react'
+import { Check, Pencil, Plus, ShieldAlert, ThumbsDown, UserCheck, X } from 'lucide-react'
 
 const STATUS_STYLES = {
-  Confirmed: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
-  Unclear: 'bg-amber-50 text-amber-800 ring-amber-200',
-  Missing: 'bg-rose-50 text-rose-700 ring-rose-200',
+  Confirmed: 'bg-[#CBEAD4] text-[#164E2E]',
+  Unclear: 'bg-[#F9E49E] text-[#5E4306]',
+  Missing: 'border border-dashed border-[#C97B72] bg-white text-[#9E3C34]',
 }
 
 export default function RequirementsTable({
@@ -88,23 +88,6 @@ export default function RequirementsTable({
     setEditError('')
   }
 
-  const handleApprove = (parameter, sub) => {
-    const quotes = getQuotes(sub)
-    if (quotes.length === 0 || !quotes.every((q) => originalRequest.includes(q))) {
-      return
-    }
-    onUpdateSubRequirement(parameter, sub.id, {
-      ...sub,
-      status: 'Confirmed',
-      sourceQuote: quotes[0],
-      supporting_quote: quotes[0],
-      supporting_quotes: quotes,
-      evidence_verified: true,
-      user_approved: true,
-      validation_note: 'Approved by user.',
-    })
-  }
-
   const startAnswerMissing = (parameter, sub) => {
     setEditingKey(null)
     setAnsweringKey(`${parameter}::${sub.id}`)
@@ -166,21 +149,21 @@ export default function RequirementsTable({
   }
 
   return (
-    <section className="rounded-2xl border border-slate-200 bg-white shadow-xs">
-      <div className="divide-y divide-slate-200">
+    <section className="rounded-xl border border-[#E5E1D8] bg-white">
+      <div className="divide-y divide-[#E5E1D8]">
         {requirements.map((req) => {
           const subs = req.sub_requirements || []
           const isAdding = addingParam === req.parameter
 
           return (
-            <div key={req.parameter} className="px-5 py-4">
+            <div key={req.parameter} className="px-6 py-4">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <h3 className="text-sm font-semibold text-slate-900">
+                  <h3 className="font-serif-editorial text-base font-medium text-[#1C1B18]">
                     {req.parameter}
                   </h3>
                   <span
-                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ${
+                    className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-medium ${
                       STATUS_STYLES[req.status] || STATUS_STYLES.Missing
                     }`}
                   >
@@ -191,7 +174,7 @@ export default function RequirementsTable({
                 <button
                   type="button"
                   onClick={() => startAdd(req.parameter)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-[#D5D0C5] bg-white px-2.5 py-1 text-xs font-medium text-[#1C1B18] transition hover:bg-[#F3EFE8]"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Add
@@ -199,19 +182,19 @@ export default function RequirementsTable({
               </div>
 
               {isAdding && (
-                <div className="mt-3 space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3">
+                <div className="mt-3 space-y-2 rounded-lg border border-[#E5E1D8] bg-[#FAF8F4] p-3">
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <input
                       type="text"
                       placeholder="Item title..."
                       value={newTitle}
                       onChange={(e) => setNewTitle(e.target.value)}
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      className="rounded-md border border-[#D5D0C5] bg-white px-2.5 py-1.5 text-xs text-[#1C1B18] focus:border-[#1C1B18] focus:outline-none"
                     />
                     <select
                       value={newStatus}
                       onChange={(e) => setNewStatus(e.target.value)}
-                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                      className="rounded-md border border-[#D5D0C5] bg-white px-2.5 py-1.5 text-xs text-[#1C1B18] focus:border-[#1C1B18] focus:outline-none"
                     >
                       <option value="Confirmed">Confirmed</option>
                       <option value="Unclear">Unclear</option>
@@ -222,14 +205,14 @@ export default function RequirementsTable({
                     placeholder="Actual value (e.g., ₹40,000 or June 15)..."
                     value={newDesc}
                     onChange={(e) => setNewDesc(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-md border border-[#D5D0C5] bg-white px-2.5 py-1.5 text-xs text-[#1C1B18] focus:border-[#1C1B18] focus:outline-none"
                   />
-                  {addError && <p className="text-xs font-medium text-rose-600">{addError}</p>}
+                  {addError && <p className="text-xs font-medium text-[#9E3C34]">{addError}</p>}
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => saveAdd(req.parameter)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+                      className="inline-flex items-center gap-1 rounded-md bg-[#1C1B18] px-3 py-1 text-xs font-medium text-white hover:bg-[#2F2D28]"
                     >
                       <Check className="h-3.5 w-3.5" />
                       Save
@@ -237,7 +220,7 @@ export default function RequirementsTable({
                     <button
                       type="button"
                       onClick={() => setAddingParam(null)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      className="inline-flex items-center gap-1 rounded-md border border-[#D5D0C5] bg-white px-3 py-1 text-xs font-medium text-[#1C1B18] hover:bg-[#F3EFE8]"
                     >
                       <X className="h-3.5 w-3.5" />
                       Cancel
@@ -246,7 +229,7 @@ export default function RequirementsTable({
                 </div>
               )}
 
-              <div className="mt-2.5 space-y-2">
+              <div className="mt-3 space-y-2">
                 {subs.map((sub) => {
                   const key = `${req.parameter}::${sub.id}`
                   const isEditing = editingKey === key
@@ -272,23 +255,23 @@ export default function RequirementsTable({
                       id={`req-card-${key}`}
                       onMouseEnter={triggerHighlight}
                       onClick={triggerHighlight}
-                      className={`rounded-xl border px-3.5 py-2.5 transition ${
+                      className={`rounded-lg border px-3.5 py-2.5 transition ${
                         isHighlighted
-                          ? 'border-indigo-300 bg-indigo-50/40'
-                          : 'border-slate-200 bg-slate-50/50 hover:border-slate-300'
+                          ? 'border-[#1C1B18]/40 bg-[#FAF8F4]'
+                          : 'border-[#E5E1D8] bg-[#FAF8F4]/55 hover:border-[#D5D0C5]'
                       } ${hasQuotes ? 'cursor-pointer' : ''}`}
                     >
                       <div className="flex flex-wrap items-start justify-between gap-2.5">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-semibold text-slate-900">
+                            <span className="text-xs font-semibold text-[#1C1B18]">
                               {sub.title}
                             </span>
                             {isEditing ? (
                               <select
                                 value={draftStatus}
                                 onChange={(e) => setDraftStatus(e.target.value)}
-                                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-900 focus:border-indigo-500 focus:outline-none"
+                                className="rounded-md border border-[#D5D0C5] bg-white px-2 py-1 text-xs font-medium text-[#1C1B18] focus:border-[#1C1B18] focus:outline-none"
                               >
                                 <option value="Confirmed">Confirmed</option>
                                 <option value="Unclear">Unclear</option>
@@ -296,7 +279,7 @@ export default function RequirementsTable({
                               </select>
                             ) : (
                               <span
-                                className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ring-1 ${
+                                className={`inline-flex items-center rounded px-2 py-0.5 text-[11px] font-medium ${
                                   STATUS_STYLES[sub.status] || STATUS_STYLES.Missing
                                 }`}
                               >
@@ -304,7 +287,7 @@ export default function RequirementsTable({
                               </span>
                             )}
                             {sub.added_by_user && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 ring-1 ring-indigo-200">
+                              <span className="inline-flex items-center gap-1 rounded border border-[#D5D0C5] bg-white px-2 py-0.5 text-[10px] font-medium text-[#6B665C]">
                                 <UserCheck className="h-3 w-3" />
                                 Added by you
                               </span>
@@ -317,7 +300,7 @@ export default function RequirementsTable({
                                 rows={2}
                                 value={draftText}
                                 onChange={(e) => setDraftText(e.target.value)}
-                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                                className="w-full rounded-md border border-[#D5D0C5] bg-white px-2.5 py-1.5 text-xs text-[#1C1B18] focus:border-[#1C1B18] focus:outline-none"
                               />
                               {!sub.added_by_user && (
                                 <input
@@ -330,13 +313,11 @@ export default function RequirementsTable({
                                       : 'Exact sourceQuote from request...'
                                   }
                                   onChange={(e) => setDraftQuote(e.target.value)}
-                                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:bg-slate-100 focus:border-indigo-500 focus:outline-none"
+                                  className="w-full rounded-md border border-[#D5D0C5] bg-white px-2.5 py-1.5 text-xs text-[#1C1B18] disabled:bg-[#F3EFE8] focus:border-[#1C1B18] focus:outline-none"
                                 />
                               )}
                               {editError && (
-                                <p className="text-xs font-medium text-rose-600">
-                                  {editError}
-                                </p>
+                                <p className="text-xs font-medium text-[#9E3C34]">{editError}</p>
                               )}
                             </div>
                           ) : isAnswering ? (
@@ -347,16 +328,16 @@ export default function RequirementsTable({
                                 value={answerText}
                                 onChange={(e) => setAnswerText(e.target.value)}
                                 placeholder="Enter answer (required)..."
-                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                                className="w-full rounded-md border border-[#D5D0C5] bg-white px-2.5 py-1.5 text-xs text-[#1C1B18] focus:border-[#1C1B18] focus:outline-none"
                               />
                               {answerError && (
-                                <p className="text-xs font-medium text-rose-600">{answerError}</p>
+                                <p className="text-xs font-medium text-[#9E3C34]">{answerError}</p>
                               )}
                               <div className="flex items-center gap-1.5">
                                 <button
                                   type="button"
                                   onClick={() => saveAnswerMissing(req.parameter, sub)}
-                                  className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+                                  className="inline-flex items-center gap-1 rounded-md bg-[#1C1B18] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#2F2D28]"
                                 >
                                   <Check className="h-3.5 w-3.5" />
                                   Save Answer
@@ -364,7 +345,7 @@ export default function RequirementsTable({
                                 <button
                                   type="button"
                                   onClick={() => setAnsweringKey(null)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                  className="inline-flex items-center gap-1 rounded-md border border-[#D5D0C5] bg-white px-2.5 py-1 text-xs font-medium text-[#1C1B18] hover:bg-[#F3EFE8]"
                                 >
                                   <X className="h-3.5 w-3.5" />
                                   Cancel
@@ -376,18 +357,18 @@ export default function RequirementsTable({
                               {sub.description &&
                                 sub.description !== 'Not mentioned' &&
                                 sub.description !== sub.title && (
-                                  <p className="mt-1 text-xs font-medium text-slate-800">
+                                  <p className="mt-1 text-xs font-medium text-[#1C1B18]">
                                     {sub.description}
                                   </p>
                                 )}
                               {!sub.evidence_verified && (
-                                <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-rose-600">
+                                <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-[#9E3C34]">
                                   <ShieldAlert className="h-3.5 w-3.5" />
                                   {sub.validation_note}
                                 </p>
                               )}
                               {!sub.added_by_user && hasQuotes && (
-                                <p className="mt-1.5 rounded-md border border-slate-200/80 bg-white px-2.5 py-1 text-[11px] italic text-slate-600">
+                                <p className="mt-1.5 rounded border border-[#E5E1D8] bg-white px-2.5 py-1 text-[11px] italic text-[#6B665C]">
                                   “{quotes.join('” · “')}”
                                 </p>
                               )}
@@ -396,7 +377,7 @@ export default function RequirementsTable({
                         </div>
 
                         <div
-                          className="flex shrink-0 items-center gap-1"
+                          className="flex shrink-0 items-center gap-1.5"
                           onClick={(e) => e.stopPropagation()}
                         >
                           {isEditing ? (
@@ -404,7 +385,7 @@ export default function RequirementsTable({
                               <button
                                 type="button"
                                 onClick={() => saveEdit(req.parameter, sub)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+                                className="inline-flex items-center gap-1 rounded-md bg-[#1C1B18] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#2F2D28]"
                               >
                                 <Check className="h-3.5 w-3.5" />
                                 Save
@@ -412,7 +393,7 @@ export default function RequirementsTable({
                               <button
                                 type="button"
                                 onClick={cancelEdit}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                className="inline-flex items-center gap-1 rounded-md border border-[#D5D0C5] bg-white px-2.5 py-1 text-xs font-medium text-[#1C1B18] hover:bg-[#F3EFE8]"
                               >
                                 <X className="h-3.5 w-3.5" />
                                 Cancel
@@ -424,7 +405,7 @@ export default function RequirementsTable({
                                 <button
                                   type="button"
                                   onClick={() => startAnswerMissing(req.parameter, sub)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 hover:bg-indigo-100"
+                                  className="inline-flex items-center gap-1 rounded-md bg-[#1C1B18] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#2F2D28]"
                                 >
                                   <Plus className="h-3 w-3" />
                                   Add answer
@@ -433,7 +414,7 @@ export default function RequirementsTable({
                                 <button
                                   type="button"
                                   onClick={() => startAnswerMissing(req.parameter, sub)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                                  className="inline-flex items-center gap-1 rounded-md bg-[#1C1B18] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#2F2D28]"
                                 >
                                   <Check className="h-3 w-3" />
                                   Set final answer
@@ -443,7 +424,7 @@ export default function RequirementsTable({
                                 type="button"
                                 title={sub.status === 'Missing' ? 'Not needed' : 'Disapprove'}
                                 onClick={() => onRemoveSubRequirement(req.parameter, sub.id)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
+                                className="inline-flex items-center gap-1 rounded-md border border-[#D5D0C5] bg-white px-2 py-1 text-[11px] font-medium text-[#6B665C] transition hover:border-[#C97B72] hover:text-[#9E3C34]"
                               >
                                 <ThumbsDown className="h-3 w-3" />
                                 {sub.status === 'Missing' ? 'Not needed' : 'Disapprove'}
@@ -452,7 +433,7 @@ export default function RequirementsTable({
                                 type="button"
                                 title="Edit"
                                 onClick={() => startEdit(req.parameter, sub)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                                className="inline-flex items-center gap-1 rounded-md border border-[#D5D0C5] bg-white px-2 py-1 text-[11px] font-medium text-[#6B665C] transition hover:bg-[#F3EFE8] hover:text-[#1C1B18]"
                               >
                                 <Pencil className="h-3 w-3" />
                               </button>

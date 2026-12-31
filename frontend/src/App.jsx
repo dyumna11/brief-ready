@@ -9,7 +9,6 @@ import {
   Loader2,
   Paperclip,
   RotateCcw,
-  Sparkles,
   X,
 } from 'lucide-react'
 import { analyseClientRequest, fetchHealth, revalidateBrief } from './api'
@@ -46,6 +45,7 @@ export default function App() {
 
   const inFlightRef = useRef(false)
   const fileInputRef = useRef(null)
+  const textareaRef = useRef(null)
 
   useEffect(() => {
     fetchHealth()
@@ -342,7 +342,7 @@ export default function App() {
     : []
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen bg-[#FAF8F4] text-[#1C1B18]">
       <Header
         showBack={Boolean(analysis)}
         onBack={() => {
@@ -350,156 +350,233 @@ export default function App() {
           setActiveHighlight(null)
           setError('')
         }}
+        onFocusInput={() => textareaRef.current?.focus()}
         summaryCounts={analysis?.summary_counts}
       />
 
       {analysis && (
-        <div
-          className={`border-b px-4 py-2 text-center text-xs font-semibold ${
-            highPriorityNeeded === 0
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-amber-200 bg-amber-50 text-amber-900'
-          }`}
-        >
-          {highPriorityNeeded === 0
-            ? 'Ready to start'
-            : `Not ready to start: ${highPriorityNeeded} high-priority ${
-                highPriorityNeeded === 1 ? 'answer' : 'answers'
-              } needed`}
+        <div className="mx-auto max-w-6xl px-6 pt-4 sm:px-10">
+          <div
+            className={`rounded-lg border px-4 py-2 text-center text-xs font-medium ${
+              highPriorityNeeded === 0
+                ? 'border-[#B6DFC2] bg-[#CBEAD4]/55 text-[#164E2E]'
+                : 'border-[#EBD694] bg-[#F9E49E]/45 text-[#5E4306]'
+            }`}
+          >
+            {highPriorityNeeded === 0
+              ? 'Ready to start'
+              : `Not ready to start: ${highPriorityNeeded} high-priority ${
+                  highPriorityNeeded === 1 ? 'answer' : 'answers'
+                } needed`}
+          </div>
         </div>
       )}
 
       {/* LANDING VIEW */}
       {!analysis ? (
-        <main className="mx-auto flex min-h-[calc(100vh-65px)] max-w-3xl flex-col justify-center px-4 py-12 sm:px-6">
-          <div className="text-center">
-            <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
-              Turn any client message into a clear project brief.
-            </h1>
-            <p className="mt-2.5 text-sm text-slate-500">
-              Paste an email, WhatsApp, or attach a file to extract requirements and open questions.
-            </p>
-          </div>
-
-          <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handlePasteClipboard}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  <ClipboardPaste className="h-3.5 w-3.5" />
-                  Paste Text
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  <Paperclip className="h-3.5 w-3.5" />
-                  Attach File
-                </button>
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept=".txt,.md,.csv,.eml,.json"
-                  onChange={handleFileChange}
-                  className="hidden"
-                />
-              </div>
-
-              {attachedFileName && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700">
-                  {attachedFileName}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAttachedFileName('')
-                      setClientRequest('')
-                    }}
-                    className="hover:text-indigo-900"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
-              )}
+        <main className="mx-auto max-w-6xl px-6 sm:px-10">
+          {/* Hero two-column section */}
+          <section className="grid grid-cols-1 items-start gap-12 border-b border-[#E5E1D8] py-14 lg:grid-cols-12 lg:py-16">
+            <div className="lg:col-span-6 lg:pr-6">
+              <h1 className="font-serif-editorial text-4xl leading-[1.1] font-semibold tracking-tight text-[#1C1B18] sm:text-5xl">
+                Know what&apos;s agreed before you start building.
+              </h1>
+              <p className="mt-5 max-w-md text-base leading-relaxed text-[#6B665C]">
+                Paste a client request. See what&apos;s confirmed, what&apos;s vague and what to ask.
+              </p>
             </div>
 
-            <textarea
-              rows={7}
-              value={clientRequest}
-              onChange={(e) => setClientRequest(e.target.value)}
-              placeholder="Paste your client's project request here..."
-              className="w-full rounded-xl border border-slate-300 bg-slate-50/50 p-4 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-            />
+            <div className="lg:col-span-6">
+              <div className="rounded-xl border border-[#E5E1D8] bg-white p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor="client-request-input"
+                    className="text-xs font-semibold text-[#1C1B18]"
+                  >
+                    Client request
+                  </label>
 
-            {error && (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>
-                    {error.toLowerCase().includes('api_key') || error.toLowerCase().includes('not configured')
-                      ? 'No LLM API key is configured. Add LLM_API_KEY in .env or try the built-in Demo sample.'
-                      : error}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  {(error.toLowerCase().includes('api_key') || error.toLowerCase().includes('not configured')) && (
+                  <div className="flex items-center gap-2">
+                    {attachedFileName && (
+                      <span className="inline-flex items-center gap-1 rounded border border-[#E5E1D8] bg-[#FAF8F4] px-2 py-0.5 text-[11px] font-medium text-[#1C1B18]">
+                        {attachedFileName}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAttachedFileName('')
+                            setClientRequest('')
+                          }}
+                          className="text-[#6B665C] hover:text-[#1C1B18]"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    )}
                     <button
                       type="button"
-                      onClick={handleTryDemo}
-                      disabled={loading}
-                      className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700"
+                      onClick={handlePasteClipboard}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6B665C] transition hover:text-[#1C1B18]"
                     >
-                      <Sparkles className="h-3 w-3" />
-                      Try Demo Sample
+                      <ClipboardPaste className="h-3 w-3" />
+                      Paste
                     </button>
-                  )}
+                    <span className="text-[#D5D0C5]">·</span>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6B665C] transition hover:text-[#1C1B18]"
+                    >
+                      <Paperclip className="h-3 w-3" />
+                      Attach file
+                    </button>
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept=".txt,.md,.csv,.eml,.json"
+                      onChange={handleFileChange}
+                      className="hidden"
+                    />
+                  </div>
+                </div>
+
+                <textarea
+                  id="client-request-input"
+                  ref={textareaRef}
+                  rows={5}
+                  value={clientRequest}
+                  onChange={(e) => setClientRequest(e.target.value)}
+                  placeholder="Paste the email or chat message here"
+                  className="mt-2.5 w-full resize-none border-0 bg-transparent p-0 text-sm leading-relaxed text-[#1C1B18] placeholder:text-[#8E897E] focus:outline-none focus:ring-0"
+                />
+
+                {error && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-[#C97B72] bg-[#FAF8F4] px-3.5 py-2.5 text-xs text-[#9E3C34]">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="h-4 w-4 shrink-0" />
+                      <span>
+                        {error.toLowerCase().includes('api_key') ||
+                        error.toLowerCase().includes('not configured')
+                          ? 'No LLM API key is configured. Add LLM_API_KEY or try the sample request.'
+                          : error}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {(error.toLowerCase().includes('api_key') ||
+                        error.toLowerCase().includes('not configured')) && (
+                        <button
+                          type="button"
+                          onClick={handleTryDemo}
+                          disabled={loading}
+                          className="rounded-md bg-[#1C1B18] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#2F2D28]"
+                        >
+                          Try a sample
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => runAnalysis(null, false)}
+                        disabled={loading}
+                        className="inline-flex items-center gap-1 rounded-md border border-[#D5D0C5] bg-white px-2.5 py-1 text-xs font-medium text-[#1C1B18] hover:bg-[#F3EFE8]"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Retry
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <div className="mt-5 flex flex-wrap items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => runAnalysis(null, false)}
                     disabled={loading}
-                    className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                    onClick={() => runAnalysis(null, false)}
+                    className="inline-flex items-center gap-2 rounded-md bg-[#1C1B18] px-5 py-2.5 text-sm font-medium text-white transition hover:bg-[#2F2D28] disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    <RotateCcw className="h-3 w-3" />
-                    Retry
+                    {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+                    {loading ? 'Reviewing...' : 'Review this request'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={handleTryDemo}
+                    className="rounded-md border border-[#D5D0C5] bg-white px-5 py-2.5 text-sm font-medium text-[#1C1B18] transition hover:bg-[#F3EFE8] disabled:opacity-60"
+                  >
+                    Try a sample
                   </button>
                 </div>
               </div>
-            )}
+            </div>
+          </section>
 
-            <div className="mt-4 flex flex-wrap items-center justify-end gap-3">
-              <button
-                type="button"
-                disabled={loading}
-                onClick={handleTryDemo}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-60"
-              >
-                <Sparkles className="h-4 w-4 text-indigo-600" />
-                Try Demo
-              </button>
+          {/* Editorial Example Breakdown Section */}
+          <section className="grid grid-cols-1 items-start gap-12 py-14 lg:grid-cols-12">
+            <div className="lg:col-span-6 lg:pr-6">
+              <p className="font-serif-editorial text-xl font-medium text-[#1C1B18]">
+                A short request, marked up
+              </p>
 
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => runAnalysis(null, false)}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-                {loading ? 'Analysing...' : 'Analyse Request'}
-              </button>
+              <blockquote className="font-serif-editorial mt-5 text-2xl leading-snug font-medium text-[#1C1B18] sm:text-3xl">
+                &ldquo;Build a{' '}
+                <span className="rounded bg-[#F9E49E] px-1.5 py-0.5 text-[#1C1B18]">
+                  modern
+                </span>{' '}
+                <span className="rounded bg-[#CBEAD4] px-1.5 py-0.5 text-[#1C1B18]">
+                  website
+                </span>{' '}
+                <span className="rounded bg-[#F9E49E] px-1.5 py-0.5 text-[#1C1B18]">
+                  quickly
+                </span>
+                &rdquo;
+              </blockquote>
+
+              <p className="mt-5 max-w-md text-xs leading-relaxed text-[#6B665C]">
+                We never fill in the gaps. If the client didn&apos;t say it, we mark it{' '}
+                <strong className="font-semibold text-[#1C1B18]">To be confirmed</strong>.
+              </p>
+            </div>
+
+            <div className="divide-y divide-[#E5E1D8] lg:col-span-6">
+              <div className="flex items-center gap-5 py-3.5 first:pt-1">
+                <span className="inline-flex w-20 shrink-0 justify-center rounded bg-[#CBEAD4] px-2.5 py-1 text-xs font-medium text-[#164E2E]">
+                  Confirmed
+                </span>
+                <span className="text-sm text-[#1C1B18]">They want a website</span>
+              </div>
+              <div className="flex items-center gap-5 py-3.5">
+                <span className="inline-flex w-20 shrink-0 justify-center rounded bg-[#F9E49E] px-2.5 py-1 text-xs font-medium text-[#5E4306]">
+                  Unclear
+                </span>
+                <span className="text-sm text-[#1C1B18]">
+                  &ldquo;modern&rdquo;: which sites do they like?
+                </span>
+              </div>
+              <div className="flex items-center gap-5 py-3.5">
+                <span className="inline-flex w-20 shrink-0 justify-center rounded bg-[#F9E49E] px-2.5 py-1 text-xs font-medium text-[#5E4306]">
+                  Unclear
+                </span>
+                <span className="text-sm text-[#1C1B18]">
+                  &ldquo;quickly&rdquo;: what date do they need it by?
+                </span>
+              </div>
+              <div className="flex items-center gap-5 py-3.5">
+                <span className="inline-flex w-20 shrink-0 justify-center rounded border border-dashed border-[#C97B72] bg-white px-2.5 py-1 text-xs font-medium text-[#9E3C34]">
+                  Missing
+                </span>
+                <span className="text-sm text-[#1C1B18]">
+                  Number of pages, features, who provides the content
+                </span>
+              </div>
             </div>
           </section>
         </main>
       ) : (
         /* SPLIT-PANE WORKSPACE VIEW */
-        <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        <main className="mx-auto max-w-6xl px-6 py-6 sm:px-10">
           {analysis.contradictions && analysis.contradictions.length > 0 && (
-            <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900">
+            <div className="mb-5 rounded-xl border border-dashed border-[#C97B72] bg-white px-4 py-3 text-xs text-[#9E3C34]">
               <p className="font-semibold">Conflicts to Clarify</p>
-              <ul className="mt-1 list-disc space-y-0.5 pl-4">
+              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[#1C1B18]">
                 {analysis.contradictions.map((c, idx) => (
                   <li key={idx}>{c}</li>
                 ))}
@@ -508,9 +585,9 @@ export default function App() {
           )}
 
           <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-            {/* LEFT SIDE: Accessible Workspace Tabs + Active Tab Content */}
+            {/* LEFT SIDE: Editorial Workspace Tabs + Active Tab Content */}
             <div className="space-y-4 lg:col-span-7">
-              <div className="flex flex-wrap gap-2 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xs">
+              <div className="flex flex-wrap gap-1.5 rounded-xl border border-[#E5E1D8] bg-white p-1.5">
                 {tabs.map((tab) => {
                   const Icon = tab.icon
                   const isActive = activeTab === tab.id
@@ -519,20 +596,20 @@ export default function App() {
                       key={tab.id}
                       type="button"
                       onClick={() => setActiveTab(tab.id)}
-                      className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                      className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium transition ${
                         isActive
-                          ? 'bg-indigo-600 text-white shadow-xs'
-                          : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                          ? 'bg-[#1C1B18] text-white'
+                          : 'text-[#6B665C] hover:bg-[#FAF8F4] hover:text-[#1C1B18]'
                       }`}
                     >
                       <Icon className="h-3.5 w-3.5" />
                       <span>{tab.label}</span>
                       {tab.count !== null && (
                         <span
-                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                             isActive
                               ? 'bg-white/20 text-white'
-                              : 'bg-slate-100 text-slate-600'
+                              : 'bg-[#FAF8F4] text-[#6B665C]'
                           }`}
                         >
                           {tab.count}
@@ -562,15 +639,14 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'suggestions' && (
-                analysis.unsupported_suggestions && analysis.unsupported_suggestions.length > 0 ? (
+              {activeTab === 'suggestions' &&
+                (analysis.unsupported_suggestions && analysis.unsupported_suggestions.length > 0 ? (
                   <AssumptionGuard suggestions={analysis.unsupported_suggestions} />
                 ) : (
-                  <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center text-sm text-slate-500 shadow-xs">
+                  <div className="rounded-xl border border-[#E5E1D8] bg-white p-8 text-center text-sm text-[#6B665C]">
                     No extra AI suggestions for this request.
                   </div>
-                )
-              )}
+                ))}
 
               {activeTab === 'brief' && (
                 <ProjectBriefCard
