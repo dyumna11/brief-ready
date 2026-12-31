@@ -351,6 +351,9 @@ export default function App() {
           setError('')
         }}
         onFocusInput={() => textareaRef.current?.focus()}
+        onHowItWorks={() => {
+          document.getElementById('how-it-works')?.scrollIntoView({ behavior: 'smooth' })
+        }}
         summaryCounts={analysis?.summary_counts}
       />
 
@@ -509,63 +512,103 @@ export default function App() {
             </div>
           </section>
 
-          {/* Editorial Example Breakdown Section */}
-          <section className="grid grid-cols-1 items-start gap-12 py-14 lg:grid-cols-12">
-            <div className="lg:col-span-6 lg:pr-6">
-              <p className="font-serif-editorial text-xl font-medium text-[#1C1B18]">
-                A short request, marked up
-              </p>
+          {/* Editorial Example Breakdown & How It Works Section */}
+          <section id="how-it-works" className="scroll-mt-6">
+            <div className="grid grid-cols-1 items-start gap-12 border-b border-[#E5E1D8] py-14 lg:grid-cols-12">
+              <div className="lg:col-span-6 lg:pr-6">
+                <p className="font-serif-editorial text-xl font-medium text-[#1C1B18]">
+                  A short request, marked up
+                </p>
 
-              <blockquote className="font-serif-editorial mt-5 text-2xl leading-snug font-medium text-[#1C1B18] sm:text-3xl">
-                &ldquo;Build a{' '}
-                <span className="rounded bg-[#F9E49E] px-1.5 py-0.5 text-[#1C1B18]">
-                  modern
-                </span>{' '}
-                <span className="rounded bg-[#CBEAD4] px-1.5 py-0.5 text-[#1C1B18]">
-                  website
-                </span>{' '}
-                <span className="rounded bg-[#F9E49E] px-1.5 py-0.5 text-[#1C1B18]">
-                  quickly
-                </span>
-                &rdquo;
-              </blockquote>
+                <blockquote className="font-serif-editorial mt-5 text-2xl leading-snug font-medium text-[#1C1B18] sm:text-3xl">
+                  &ldquo;Build a{' '}
+                  <span className="rounded bg-[#F9E49E] px-1.5 py-0.5 text-[#1C1B18]">
+                    modern
+                  </span>{' '}
+                  <span className="rounded bg-[#CBEAD4] px-1.5 py-0.5 text-[#1C1B18]">
+                    website
+                  </span>{' '}
+                  <span className="rounded bg-[#F9E49E] px-1.5 py-0.5 text-[#1C1B18]">
+                    quickly
+                  </span>
+                  &rdquo;
+                </blockquote>
 
-              <p className="mt-5 max-w-md text-xs leading-relaxed text-[#6B665C]">
-                We never fill in the gaps. If the client didn&apos;t say it, we mark it{' '}
-                <strong className="font-semibold text-[#1C1B18]">To be confirmed</strong>.
-              </p>
+                <p className="mt-5 max-w-md text-xs leading-relaxed text-[#6B665C]">
+                  We never fill in the gaps. If the client didn&apos;t say it, we mark it{' '}
+                  <strong className="font-semibold text-[#1C1B18]">To be confirmed</strong>.
+                </p>
+              </div>
+
+              <div className="divide-y divide-[#E5E1D8] lg:col-span-6">
+                <div className="flex items-center gap-5 py-3.5 first:pt-1">
+                  <span className="inline-flex w-20 shrink-0 justify-center rounded bg-[#CBEAD4] px-2.5 py-1 text-xs font-medium text-[#164E2E]">
+                    Confirmed
+                  </span>
+                  <span className="text-sm text-[#1C1B18]">They want a website</span>
+                </div>
+                <div className="flex items-center gap-5 py-3.5">
+                  <span className="inline-flex w-20 shrink-0 justify-center rounded bg-[#F9E49E] px-2.5 py-1 text-xs font-medium text-[#5E4306]">
+                    Unclear
+                  </span>
+                  <span className="text-sm text-[#1C1B18]">
+                    &ldquo;modern&rdquo;: which sites do they like?
+                  </span>
+                </div>
+                <div className="flex items-center gap-5 py-3.5">
+                  <span className="inline-flex w-20 shrink-0 justify-center rounded bg-[#F9E49E] px-2.5 py-1 text-xs font-medium text-[#5E4306]">
+                    Unclear
+                  </span>
+                  <span className="text-sm text-[#1C1B18]">
+                    &ldquo;quickly&rdquo;: what date do they need it by?
+                  </span>
+                </div>
+                <div className="flex items-center gap-5 py-3.5">
+                  <span className="inline-flex w-20 shrink-0 justify-center rounded border border-dashed border-[#C97B72] bg-white px-2.5 py-1 text-xs font-medium text-[#9E3C34]">
+                    Missing
+                  </span>
+                  <span className="text-sm text-[#1C1B18]">
+                    Number of pages, features, who provides the content
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <div className="divide-y divide-[#E5E1D8] lg:col-span-6">
-              <div className="flex items-center gap-5 py-3.5 first:pt-1">
-                <span className="inline-flex w-20 shrink-0 justify-center rounded bg-[#CBEAD4] px-2.5 py-1 text-xs font-medium text-[#164E2E]">
-                  Confirmed
-                </span>
-                <span className="text-sm text-[#1C1B18]">They want a website</span>
-              </div>
-              <div className="flex items-center gap-5 py-3.5">
-                <span className="inline-flex w-20 shrink-0 justify-center rounded bg-[#F9E49E] px-2.5 py-1 text-xs font-medium text-[#5E4306]">
-                  Unclear
-                </span>
-                <span className="text-sm text-[#1C1B18]">
-                  &ldquo;modern&rdquo;: which sites do they like?
-                </span>
-              </div>
-              <div className="flex items-center gap-5 py-3.5">
-                <span className="inline-flex w-20 shrink-0 justify-center rounded bg-[#F9E49E] px-2.5 py-1 text-xs font-medium text-[#5E4306]">
-                  Unclear
-                </span>
-                <span className="text-sm text-[#1C1B18]">
-                  &ldquo;quickly&rdquo;: what date do they need it by?
-                </span>
-              </div>
-              <div className="flex items-center gap-5 py-3.5">
-                <span className="inline-flex w-20 shrink-0 justify-center rounded border border-dashed border-[#C97B72] bg-white px-2.5 py-1 text-xs font-medium text-[#9E3C34]">
-                  Missing
-                </span>
-                <span className="text-sm text-[#1C1B18]">
-                  Number of pages, features, who provides the content
-                </span>
+            <div className="py-12">
+              <p className="font-serif-editorial text-xl font-medium text-[#1C1B18]">
+                How it works
+              </p>
+              <div className="mt-6 grid grid-cols-1 gap-8 sm:grid-cols-3">
+                <div>
+                  <span className="text-xs font-semibold text-[#8E897E]">01</span>
+                  <h3 className="mt-1.5 text-sm font-semibold text-[#1C1B18]">
+                    Paste the client message
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[#6B665C]">
+                    Drop in an email, WhatsApp chat, or text file. BriefReady extracts each
+                    requirement across 10 project areas.
+                  </p>
+                </div>
+                <div>
+                  <span className="text-xs font-semibold text-[#8E897E]">02</span>
+                  <h3 className="mt-1.5 text-sm font-semibold text-[#1C1B18]">
+                    Every confirmed item needs a quote
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[#6B665C]">
+                    Deterministic code checks that each quote exists verbatim in the message.
+                    AI suggestions stay separate and never sneak into scope.
+                  </p>
+                </div>
+                <div>
+                  <span className="text-xs font-semibold text-[#8E897E]">03</span>
+                  <h3 className="mt-1.5 text-sm font-semibold text-[#1C1B18]">
+                    Send questions &amp; copy the brief
+                  </h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[#6B665C]">
+                    Copy a polite message for the client&apos;s open questions, record answers
+                    inline, and export a clean brief built only from confirmed facts.
+                  </p>
+                </div>
               </div>
             </div>
           </section>

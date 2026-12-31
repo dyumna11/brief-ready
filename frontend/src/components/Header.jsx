@@ -1,6 +1,6 @@
 import { ArrowLeft } from 'lucide-react'
 
-export default function Header({ showBack, onBack, onFocusInput, summaryCounts }) {
+export default function Header({ showBack, onBack, onFocusInput, onHowItWorks, summaryCounts }) {
   return (
     <header className="bg-[#FAF8F4]">
       <div className="mx-auto max-w-6xl px-6 sm:px-10">
@@ -38,13 +38,22 @@ export default function Header({ showBack, onBack, onFocusInput, summaryCounts }
                 Review a request
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={onFocusInput}
-                className="rounded-md bg-[#1C1B18] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#2F2D28]"
-              >
-                Review a request
-              </button>
+              <div className="flex items-center gap-5">
+                <button
+                  type="button"
+                  onClick={onHowItWorks}
+                  className="text-xs font-medium text-[#6B665C] transition hover:text-[#1C1B18]"
+                >
+                  How it works
+                </button>
+                <button
+                  type="button"
+                  onClick={onFocusInput}
+                  className="rounded-md bg-[#1C1B18] px-4 py-2 text-xs font-medium text-white transition hover:bg-[#2F2D28]"
+                >
+                  Review a request
+                </button>
+              </div>
             )}
           </div>
         </div>
