@@ -31,6 +31,11 @@ export default function AssumptionGuard({ suggestions }) {
               {item.title}
             </h3>
             <p className="mt-1 text-xs text-slate-600">{item.description}</p>
+            {item.reason && (
+              <p className="mt-2 border-t border-slate-100 pt-1.5 text-[11px] text-slate-500">
+                {item.reason}
+              </p>
+            )}
           </div>
         ))}
       </div>

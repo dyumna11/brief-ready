@@ -10,17 +10,24 @@ export function formatBriefAsMarkdown(brief) {
   return [
     '# Project Brief',
     brief.project_overview ? `\n${brief.project_overview}` : null,
-    section('Confirmed', brief.confirmed_requirements),
-    section('Excluded', brief.excluded_requirements),
-    section('Unclear', brief.unclear_decisions),
-    section('Missing', brief.missing_information),
+    section('Deliverables Checklist', brief.deliverables_checklist),
+    section('Confirmed Requirements', brief.confirmed_requirements),
+    section('Explicitly Excluded', brief.excluded_requirements),
+    section('To Be Confirmed (Unclear)', brief.unclear_decisions),
+    section('Missing Information', brief.missing_information),
     section('Questions for Client', brief.questions_for_client),
   ]
     .filter(Boolean)
     .join('\n\n')
 }
 
-export default function ProjectBriefCard({ briefText, onChangeBriefText }) {
+export default function ProjectBriefCard({
+  briefText,
+  onChangeBriefText,
+  hasPendingUpdate,
+  onApplyPendingUpdate,
+  onKeepManualEdits,
+}) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = async () => {
@@ -63,6 +70,30 @@ export default function ProjectBriefCard({ briefText, onChangeBriefText }) {
           )}
         </button>
       </div>
+
+      {hasPendingUpdate && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+          <span>
+            Requirements changed. Replace your manual brief edits with the updated brief?
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onApplyPendingUpdate}
+              className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700"
+            >
+              Update Brief
+            </button>
+            <button
+              type="button"
+              onClick={onKeepManualEdits}
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Keep My Edits
+            </button>
+          </div>
+        </div>
+      )}
 
       <textarea
         rows={14}

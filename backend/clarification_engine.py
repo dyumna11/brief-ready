@@ -420,13 +420,51 @@ def generate_clarification_questions(
     return questions
 
 
+def _build_deterministic_overview(requirements: list[ValidatedRequirement]) -> str:
+    """
+    Build the project brief summary strictly in code from Confirmed items,
+    never broadening client wording, and listing unresolved topics only as 'to be confirmed'.
+    """
+    confirmed_parts: list[str] = []
+    unresolved_params: list[str] = []
+
+    for req in requirements:
+        subs = req.sub_requirements or []
+        confirmed_subs = [s for s in subs if s.status == RequirementStatus.CONFIRMED]
+        has_unresolved = any(s.status != RequirementStatus.CONFIRMED for s in subs)
+
+        if confirmed_subs:
+            items_text = ", ".join(
+                f"{s.title} ({s.description})" if s.description and s.description.lower() != s.title.lower() else s.title
+                for s in confirmed_subs
+            )
+            confirmed_parts.append(f"{req.parameter.value}: {items_text}")
+
+        if has_unresolved:
+            unresolved_params.append(req.parameter.value)
+
+    summary_sentences: list[str] = []
+    if confirmed_parts:
+        summary_sentences.append("Confirmed scope — " + "; ".join(confirmed_parts) + ".")
+    else:
+        summary_sentences.append("No confirmed requirements yet.")
+
+    if unresolved_params:
+        summary_sentences.append(
+            "To be confirmed: " + ", ".join(unresolved_params) + "."
+        )
+
+    return " ".join(summary_sentences)
+
+
 def build_project_brief(
     project_summary: str,
     requirements: list[ValidatedRequirement],
     questions: list[ClarificationQuestion],
     exclusions: list[ExplicitExclusion] | None = None,
 ) -> ProjectBrief:
-    """Assemble the structured, editable project brief from validated sub-requirements."""
+    """Assemble the structured, editable project brief deterministically from validated sub-requirements."""
+    deliverables: list[str] = []
     confirmed: list[str] = []
     unclear: list[str] = []
     missing: list[str] = []
@@ -435,22 +473,35 @@ def build_project_brief(
         for e in (exclusions or [])
     ]
 
+    deliverable_params = {
+        RequirementParameter.DELIVERABLE_TYPE,
+        RequirementParameter.PAGES,
+        RequirementParameter.FEATURES,
+    }
+
     for req in requirements:
         if req.sub_requirements:
             for sub in req.sub_requirements:
                 quotes = _all_quotes(sub)
                 quote_str = "; ".join(f'"{q}"' for q in quotes)
+                is_exclusion = any(
+                    w in f"{sub.title} {sub.description}".lower()
+                    for w in ("exclusion", "excluded:", "do not want", "prohibited:")
+                )
                 if sub.status == RequirementStatus.CONFIRMED:
+                    source_tag = "Added by you" if sub.added_by_user else f"Client quote: {quote_str}"
                     confirmed.append(
-                        f"{req.parameter.value} — {sub.title}: {sub.description} (Client quote: {quote_str})"
+                        f"{req.parameter.value} — {sub.title}: {sub.description} ({source_tag})"
                     )
+                    if req.parameter in deliverable_params and not is_exclusion:
+                        deliverables.append(f"[ ] {sub.title}: {sub.description}")
                 elif sub.status == RequirementStatus.UNCLEAR:
                     unclear.append(
-                        f"{req.parameter.value} — {sub.title}: {sub.description} — {sub.explanation} (Client quote: {quote_str})"
+                        f"{req.parameter.value} — {sub.title}: {sub.description} [To be confirmed] (Client quote: {quote_str})"
                     )
                 else:
                     missing.append(
-                        f"{req.parameter.value} — {sub.title}: {sub.explanation}"
+                        f"{req.parameter.value} — {sub.title}: To be confirmed"
                     )
         else:
             quotes = _all_quotes(req)
@@ -461,17 +512,20 @@ def build_project_brief(
                 )
             elif req.status == RequirementStatus.UNCLEAR:
                 unclear.append(
-                    f"{req.parameter.value}: {req.extracted_requirement} — {req.explanation} (Client quote: {quote_str})"
+                    f"{req.parameter.value}: {req.extracted_requirement} [To be confirmed] (Client quote: {quote_str})"
                 )
             else:
-                missing.append(f"{req.parameter.value}: {req.explanation}")
+                missing.append(f"{req.parameter.value}: To be confirmed")
 
     question_lines = [
         f"[{q.priority.value}] ({q.parameter.value}) {q.question}" for q in questions
     ]
 
+    deterministic_overview = _build_deterministic_overview(requirements)
+
     return ProjectBrief(
-        project_overview=project_summary,
+        project_overview=deterministic_overview,
+        deliverables_checklist=deliverables,
         confirmed_requirements=confirmed,
         excluded_requirements=excluded,
         unclear_decisions=unclear,

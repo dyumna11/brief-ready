@@ -39,6 +39,8 @@ export default function App() {
   const [error, setError] = useState('')
   const [analysis, setAnalysis] = useState(null)
   const [briefText, setBriefText] = useState('')
+  const [briefManuallyEdited, setBriefManuallyEdited] = useState(false)
+  const [pendingBriefText, setPendingBriefText] = useState(null)
   const [activeTab, setActiveTab] = useState('requirements')
   const [activeHighlight, setActiveHighlight] = useState(null)
 
@@ -70,6 +72,8 @@ export default function App() {
       const result = await analyseClientRequest(textToAnalyse, forceDemo)
       setAnalysis(result)
       setBriefText(formatBriefAsMarkdown(result.brief))
+      setBriefManuallyEdited(false)
+      setPendingBriefText(null)
       setActiveTab('requirements')
       setActiveHighlight(null)
     } catch (err) {
@@ -132,7 +136,12 @@ export default function App() {
         contradictions: res.contradictions,
         clarification_questions: res.clarification_questions,
       })
-      setBriefText(formatBriefAsMarkdown(res.brief))
+      const nextBriefText = formatBriefAsMarkdown(res.brief)
+      if (briefManuallyEdited) {
+        setPendingBriefText(nextBriefText)
+      } else {
+        setBriefText(nextBriefText)
+      }
     } catch {
       const allItems = updatedRequirements.flatMap((r) => r.sub_requirements || [])
       const updatedCounts = {
@@ -518,7 +527,19 @@ export default function App() {
               {activeTab === 'brief' && (
                 <ProjectBriefCard
                   briefText={briefText}
-                  onChangeBriefText={setBriefText}
+                  onChangeBriefText={(val) => {
+                    setBriefText(val)
+                    setBriefManuallyEdited(true)
+                  }}
+                  hasPendingUpdate={Boolean(pendingBriefText)}
+                  onApplyPendingUpdate={() => {
+                    if (pendingBriefText !== null) {
+                      setBriefText(pendingBriefText)
+                      setPendingBriefText(null)
+                      setBriefManuallyEdited(false)
+                    }
+                  }}
+                  onKeepManualEdits={() => setPendingBriefText(null)}
                 />
               )}
             </div>

@@ -134,6 +134,31 @@ def validate_semantic_alignment(
     claim_lower = f"{title} {description}".lower()
     reasons: list[str] = []
 
+    # 0. Parameter-relevance check: ensure quote is relevant to Budget / Deadline
+    if parameter == RequirementParameter.BUDGET and status == RequirementStatus.CONFIRMED:
+        if not re.search(
+            r"([$€£¥₹]\s*\d|\b(?:budget|cost|price|pricing|spend|rs\.?|inr|usd|eur|gbp|exceed|cap|thousand|lakh)\b)",
+            combined_quote,
+            re.IGNORECASE,
+        ):
+            return (
+                RequirementStatus.UNCLEAR,
+                "Supporting quote does not reference a budget, currency, or cost figure.",
+                ["Quote may not be relevant to Budget"],
+            )
+
+    if parameter == RequirementParameter.DEADLINE and status == RequirementStatus.CONFIRMED:
+        if not re.search(
+            r"(\b\d+\s*(?:day|week|month|year)s?\b|\b(?:date|deadline|launch|timeline|schedule|asap|soon|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|q[1-4]|before|by|within)\b)",
+            combined_quote,
+            re.IGNORECASE,
+        ):
+            return (
+                RequirementStatus.UNCLEAR,
+                "Supporting quote does not reference a date, timeframe, or schedule.",
+                ["Quote may not be relevant to Deadline"],
+            )
+
     # 1. Negation & constraint guard:
     # - Tentative negations ("might not", "haven't selected", "not sure if") -> Unclear.
     # - Explicit exclusions/constraints ("do not want", "don't want", "never", "must not exceed")

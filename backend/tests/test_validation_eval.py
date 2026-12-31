@@ -948,3 +948,255 @@ def test_multiple_dates_named_pages_concrete_values_source_quote_and_item_counts
     assert reval_hosting["sub_requirements"][0]["status"] == "Confirmed"
     assert reval_hosting["sub_requirements"][0]["added_by_user"] is True
     assert reval_hosting["sub_requirements"][0]["sourceQuote"] is None
+
+
+def test_quote_relevance_deliverables_checklist_and_complex_integration():
+    from clarification_engine import build_project_brief, generate_clarification_questions
+    from validation_pipeline import extract_explicit_exclusions
+
+    original = (
+        "We need a B2B client portal integrated with HubSpot CRM and Stripe subscriptions. "
+        "We do not want social login. "
+        "Phase 1 beta is due July 1 and full launch is August 15. "
+        "Budget is capped at $18,000. We want a modern, clean dashboard."
+    )
+    extraction = LLMExtractionResult(
+        project_summary="B2B client portal with HubSpot CRM and Stripe subscriptions.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.DELIVERABLE_TYPE,
+                extracted_requirement="B2B client portal",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Client portal",
+                        description="B2B client portal",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="B2B client portal",
+                        supporting_quotes=["B2B client portal"],
+                    )
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.FEATURES,
+                extracted_requirement="HubSpot CRM, Stripe subscriptions, no social login",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="HubSpot CRM integration",
+                        description="Integrate with HubSpot CRM",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="integrated with HubSpot CRM",
+                        supporting_quotes=["integrated with HubSpot CRM"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Stripe subscriptions",
+                        description="Stripe subscription billing",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="Stripe subscriptions",
+                        supporting_quotes=["Stripe subscriptions"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Social login exclusion",
+                        description="Excluded: do not want social login",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="We do not want social login.",
+                        supporting_quotes=["We do not want social login."],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.BUDGET,
+                extracted_requirement="$18,000",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Budget cap",
+                        description="$18,000",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="We want a modern, clean dashboard.",  # Irrelevant quote!
+                        supporting_quotes=["We want a modern, clean dashboard."],
+                    )
+                ],
+            ),
+        ],
+    )
+
+    validated, _, contradictions = evaluate_requirements(original, extraction)
+    by_param = {r.parameter: r for r in validated}
+
+    # Irrelevant quote on Budget must be downgraded to Unclear with High review priority
+    budget_sub = by_param[RequirementParameter.BUDGET].sub_requirements[0]
+    assert budget_sub.status == RequirementStatus.UNCLEAR
+    assert budget_sub.review_priority == ReviewPriority.HIGH
+
+    exclusions = extract_explicit_exclusions(original, validated)
+    questions = generate_clarification_questions(validated, contradictions, exclusions)
+    brief = build_project_brief(extraction.project_summary, validated, questions, exclusions)
+
+    # Deliverables checklist includes confirmed deliverables with empty checkboxes, NOT exclusions
+    checklist_blob = " ".join(brief.deliverables_checklist).lower()
+    assert "[ ] hubspot crm integration" in checklist_blob
+    assert "[ ] stripe subscriptions" in checklist_blob
+    assert "[x]" not in checklist_blob
+    assert "social login" not in checklist_blob
+    assert any("social login" in e.lower() for e in brief.excluded_requirements)
+    assert any("[to be confirmed]" in u.lower() for u in brief.unclear_decisions)
+
+
+def test_bakery_project_brief_deterministic_summary_no_broadening_and_revalidation():
+    from fastapi.testclient import TestClient
+    from clarification_engine import build_project_brief, generate_clarification_questions
+    from main import app
+
+    original = (
+        "We need a bakery website with a Home page and Menu page. "
+        "Visitors can browse cakes and contact us for custom orders. "
+        "My cousin will send the pics. Launch ideally next month."
+    )
+    # Intentionally pass a broadened AI free-form summary that says cousin provides "content and text"
+    extraction = LLMExtractionResult(
+        project_summary="Bakery website where the client's cousin will provide all website content and text.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.DELIVERABLE_TYPE,
+                extracted_requirement="Bakery website",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Deliverable",
+                        description="Bakery website",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="bakery website",
+                        supporting_quotes=["bakery website"],
+                    )
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.PAGES,
+                extracted_requirement="Home page and Menu page",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Home page",
+                        description="Home page",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="Home page",
+                        supporting_quotes=["Home page"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Menu page",
+                        description="Menu page",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="Menu page",
+                        supporting_quotes=["Menu page"],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.FEATURES,
+                extracted_requirement="Browse cakes, custom order contact",
+                status=RequirementStatus.UNCLEAR,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Browse cakes",
+                        description="Browse cakes",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="browse cakes",
+                        supporting_quotes=["browse cakes"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Custom order contact form",
+                        description="Contact form for custom orders",
+                        status=RequirementStatus.CONFIRMED,  # Downgraded to Unclear (no 'form' in quote)
+                        supporting_quote="contact us for custom orders",
+                        supporting_quotes=["contact us for custom orders"],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.CONTENT_OWNERSHIP,
+                extracted_requirement="Cousin will send the pics",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Photos",
+                        description="Cousin will send the pics",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="My cousin will send the pics.",
+                        supporting_quotes=["My cousin will send the pics."],
+                    )
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.DEADLINE,
+                extracted_requirement="Ideally next month",
+                status=RequirementStatus.UNCLEAR,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Launch date",
+                        description="Ideally next month",
+                        status=RequirementStatus.UNCLEAR,
+                        supporting_quote="Launch ideally next month.",
+                        supporting_quotes=["Launch ideally next month."],
+                    )
+                ],
+            ),
+        ],
+    )
+
+    validated, _, contradictions = evaluate_requirements(original, extraction)
+    questions = generate_clarification_questions(validated, contradictions)
+    brief = build_project_brief(extraction.project_summary, validated, questions)
+
+    # 1. Brief never broadens "pics" into "content" or "text" for the cousin
+    full_brief_blob = " ".join(
+        [brief.project_overview]
+        + brief.deliverables_checklist
+        + brief.confirmed_requirements
+        + brief.unclear_decisions
+        + brief.missing_information
+    ).lower()
+    assert "cousin will send the pics" in full_brief_blob
+    assert "cousin will provide all website content" not in full_brief_blob
+    assert "content and text" not in full_brief_blob
+    assert "text" not in brief.project_overview.lower()
+    assert "to be confirmed:" in brief.project_overview.lower()
+
+    # 2 & 3. Deliverables checklist has ONLY Confirmed items with empty checkboxes [ ]
+    assert all(item.startswith("[ ] ") for item in brief.deliverables_checklist)
+    checklist_blob = " ".join(brief.deliverables_checklist).lower()
+    assert "home page" in checklist_blob
+    assert "menu page" in checklist_blob
+    assert "browse cakes" in checklist_blob
+    assert "custom order contact form" not in checklist_blob  # Unclear stays out of checklist!
+    assert any("custom order contact form" in u.lower() for u in brief.unclear_decisions)
+
+    # 4 & 5. User adds answer for Missing Budget -> /revalidate updates brief, removes Budget question, labels "Added by you"
+    client = TestClient(app)
+    by_param = {r.parameter: r for r in validated}
+    budget_sub = by_param[RequirementParameter.BUDGET].sub_requirements[0]
+    budget_sub.description = "₹40,000"
+    budget_sub.status = RequirementStatus.CONFIRMED
+    budget_sub.added_by_user = True
+    budget_sub.user_approved = True
+    budget_sub.sourceQuote = None
+    budget_sub.supporting_quote = None
+    budget_sub.supporting_quotes = []
+
+    resp = client.post(
+        "/revalidate",
+        json={
+            "client_request": original,
+            "requirements": [r.model_dump() for r in validated],
+            "contradictions": [],
+            "project_summary": extraction.project_summary,
+        },
+    )
+    assert resp.status_code == 200
+    reval = resp.json()
+    assert "₹40,000" in reval["brief"]["project_overview"]
+    assert not any(q["parameter"] == "Budget" for q in reval["clarification_questions"])
+    budget_line = next(line for line in reval["brief"]["confirmed_requirements"] if "₹40,000" in line)
+    assert "Added by you" in budget_line
+    assert "Client quote:" not in budget_line

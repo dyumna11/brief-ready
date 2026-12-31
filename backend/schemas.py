@@ -171,6 +171,7 @@ class ExplicitExclusion(BaseModel):
 
 class ProjectBrief(BaseModel):
     project_overview: str
+    deliverables_checklist: list[str] = Field(default_factory=list)
     confirmed_requirements: list[str]
     excluded_requirements: list[str] = Field(default_factory=list)
     unclear_decisions: list[str]

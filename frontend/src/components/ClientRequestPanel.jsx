@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { FileText } from 'lucide-react'
 
 const HIGHLIGHT_CLASSES = {
@@ -50,10 +51,19 @@ function buildSegments(text, quotes) {
 }
 
 export default function ClientRequestPanel({ originalRequest, activeHighlight }) {
+  const firstMarkRef = useRef(null)
   const quotes = activeHighlight?.quotes || []
   const status = activeHighlight?.status || 'Confirmed'
   const segments = buildSegments(originalRequest || '', quotes)
   const highlightClass = HIGHLIGHT_CLASSES[status] || HIGHLIGHT_CLASSES.Confirmed
+
+  useEffect(() => {
+    if (activeHighlight?.id && firstMarkRef.current) {
+      firstMarkRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    }
+  }, [activeHighlight?.id])
+
+  let markAssigned = false
 
   return (
     <aside className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs lg:sticky lg:top-6">
@@ -79,18 +89,22 @@ export default function ClientRequestPanel({ originalRequest, activeHighlight })
       </div>
 
       <div className="mt-4 max-h-[70vh] overflow-y-auto whitespace-pre-wrap text-sm leading-7 text-slate-700">
-        {segments.map((seg, idx) =>
-          seg.highlighted ? (
-            <mark
-              key={idx}
-              className={`rounded px-1 py-0.5 font-medium transition-colors ${highlightClass}`}
-            >
-              {seg.text}
-            </mark>
-          ) : (
-            <span key={idx}>{seg.text}</span>
-          )
-        )}
+        {segments.map((seg, idx) => {
+          if (seg.highlighted) {
+            const ref = !markAssigned ? firstMarkRef : undefined
+            markAssigned = true
+            return (
+              <mark
+                key={idx}
+                ref={ref}
+                className={`rounded px-1 py-0.5 font-medium transition-colors ${highlightClass}`}
+              >
+                {seg.text}
+              </mark>
+            )
+          }
+          return <span key={idx}>{seg.text}</span>
+        })}
       </div>
     </aside>
   )
