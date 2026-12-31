@@ -25,6 +25,7 @@ from validation_pipeline import (
     assign_review_priority,
     detect_contradictions,
     extract_explicit_exclusions,
+    is_prompt_injection,
     validate_completeness,
     validate_cross_parameter_consistency,
     validate_semantic_alignment,
@@ -36,9 +37,10 @@ VAGUE_TIME_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 CONCRETE_DATE_OR_DURATION = re.compile(
-    r"(\b\d+\s*(day|days|week|weeks|month|months|year|years)\b|"
-    r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}\b|"
-    r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}(/\d{2,4})?\b|\bq[1-4]\b)",
+    r"(\b\d+\s*(?:day|days|week|weeks|month|months|year|years)\b|"
+    r"\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+\d{4})?\b|"
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?\b|"
+    r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\bq[1-4]\b)",
     re.IGNORECASE,
 )
 
@@ -174,19 +176,18 @@ def _is_vague_confirmed(
 
     if parameter == RequirementParameter.PAGES:
         has_page_count = bool(re.search(r"\b\d+\s*[- ]?\s*pages?\b", combined, re.IGNORECASE))
-        explicit_page_word = bool(re.search(r"\b(pages?|sitemap|navigation|sections?)\b", quote, re.IGNORECASE))
-        if not explicit_page_word:
-            return "Functionality or sections were mentioned, but dedicated page structure or navigation layout was not explicitly specified."
-        # Explicitly named individual pages (e.g. "About page", "Home page", "Contact page") are Confirmed
         explicit_named_page = bool(
             re.search(
-                r"\b(home|about|contact|pricing|services|gallery|faq|blog|portfolio|menu|checkout|cart|landing|privacy|terms)\s+page\b",
-                combined,
+                r"\b(home|about|contact|pricing|services|gallery|faq|blog|portfolio|menu|checkout|cart|landing|privacy|terms|testimonials)\b",
+                quote,
                 re.IGNORECASE,
             )
         )
         if explicit_named_page:
             return None
+        explicit_page_word = bool(re.search(r"\b(pages?|sitemap|navigation|sections?)\b", quote, re.IGNORECASE))
+        if not explicit_page_word:
+            return "Functionality or sections were mentioned, but dedicated page structure or navigation layout was not explicitly specified."
         if not has_page_count and any(
             k in combined.lower() for k in ("product pages", "product details", "gallery", "service categories", "booking", "sitemap", "page count")
         ):
@@ -485,6 +486,61 @@ def _validate_sub_requirement(
     )
 
     if sub.status == RequirementStatus.CONFIRMED:
+        if is_prompt_injection(original_request) or is_prompt_injection(combined_quotes):
+            prelim = ValidatedSubRequirement(
+                id=sub_id,
+                title=sub.title,
+                description=sub.description,
+                status=RequirementStatus.UNCLEAR,
+                sourceQuote=primary_quote,
+                supporting_quote=primary_quote,
+                supporting_quotes=valid_quotes,
+                evidence_verified=False,
+                validation_note="Input contains instructions attempting to override tool behaviour; cannot be Confirmed.",
+                explanation="Prompt-instruction text detected; requires human review and cannot be Confirmed.",
+            )
+            prelim.review_priority = ReviewPriority.HIGH
+            prelim.review_reasons = ["Tool-instruction / prompt-injection phrasing detected"]
+            return prelim
+
+        if contradictions and param == RequirementParameter.DEADLINE and any(
+            "conflicting launch dates" in c.lower() for c in contradictions
+        ):
+            prelim = ValidatedSubRequirement(
+                id=sub_id,
+                title=sub.title,
+                description=sub.description,
+                status=RequirementStatus.UNCLEAR,
+                sourceQuote=primary_quote,
+                supporting_quote=primary_quote,
+                supporting_quotes=valid_quotes,
+                evidence_verified=True,
+                validation_note="Conflicting launch dates detected; marked Unclear.",
+                explanation=next(c for c in contradictions if "conflicting launch dates" in c.lower()),
+            )
+            prelim.review_priority = ReviewPriority.HIGH
+            prelim.review_reasons = ["Conflicting launch dates detected"]
+            return prelim
+
+        if contradictions and param == RequirementParameter.PAGES and any(
+            "pages contradiction" in c.lower() for c in contradictions
+        ):
+            prelim = ValidatedSubRequirement(
+                id=sub_id,
+                title=sub.title,
+                description=sub.description,
+                status=RequirementStatus.UNCLEAR,
+                sourceQuote=primary_quote,
+                supporting_quote=primary_quote,
+                supporting_quotes=valid_quotes,
+                evidence_verified=True,
+                validation_note="Conflicting page count vs named pages detected; marked Unclear.",
+                explanation=next(c for c in contradictions if "pages contradiction" in c.lower()),
+            )
+            prelim.review_priority = ReviewPriority.HIGH
+            prelim.review_reasons = ["Conflicting page count detected"]
+            return prelim
+
         sem_status, sem_explanation, sem_reasons = validate_semantic_alignment(
             param, sub.title, sub.description, sub.status, valid_quotes
         )
@@ -732,6 +788,36 @@ def evaluate_requirements(
             )
 
         validated_subs = _consolidate_fragmented_subs(param, validated_subs)
+
+        # Rule 5: If only photos/images/pics are confirmed under Content ownership, add a Missing item for written text
+        if param == RequirementParameter.CONTENT_OWNERSHIP:
+            confirmed_co = [s for s in validated_subs if s.status == RequirementStatus.CONFIRMED]
+            if confirmed_co:
+                co_blob = " ".join(
+                    f"{s.title} {s.description} {' '.join(s.supporting_quotes)}" for s in validated_subs
+                ).lower()
+                has_photos = any(k in co_blob for k in ("photo", "pic", "image", "photography"))
+                has_text = any(
+                    k in co_blob for k in ("text", "copy", "description", "bio", "written", "menu content", "article")
+                )
+                if has_photos and not has_text:
+                    validated_subs.append(
+                        ValidatedSubRequirement(
+                            id=f"p{param_idx + 1}-s-text",
+                            title="Website text / copy",
+                            description="Not mentioned",
+                            status=RequirementStatus.MISSING,
+                            sourceQuote=None,
+                            supporting_quote=None,
+                            supporting_quotes=[],
+                            evidence_verified=True,
+                            validation_note="Photos are confirmed, but text/copy ownership was not stated.",
+                            explanation="It is not stated who will provide the written text/copy for the website.",
+                            review_priority=ReviewPriority.MEDIUM,
+                            review_reasons=["Website text / copy ownership is Missing"],
+                        )
+                    )
+
         agg_status = aggregate_parameter_status(validated_subs)
         sub_summary = compute_sub_summary(validated_subs)
 

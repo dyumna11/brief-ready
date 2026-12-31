@@ -66,7 +66,7 @@ def _infer_context(by_param: dict[RequirementParameter, ValidatedRequirement]) -
         return "booking"
     if any(k in blob for k in ("photographer", "photography", "portfolio", "gallery")):
         return "portfolio"
-    if any(k in blob for k in ("e-commerce", "ecommerce", "shopping cart", "product pages", "bakery", "cakes", "products")):
+    if any(k in blob for k in ("e-commerce", "ecommerce", "shopping cart", "product pages")):
         return "ecommerce"
     return "general"
 
@@ -161,19 +161,20 @@ def _question_for_sub_requirement(
         )
 
     if param == RequirementParameter.PAGES:
+        quote_prefix = f'You mentioned "{sub.supporting_quote}" — ' if sub.supporting_quote else ""
         if context == "booking":
             return (
                 "pages_sitemap",
-                "Which specific pages are needed (e.g., Home, Services & Pricing, Booking, About, Contact)?",
+                f"{quote_prefix}which specific pages are needed (e.g., Home, Services & Pricing, Booking, About, Contact)?",
                 "An agreed sitemap is required to estimate design and build time accurately.",
             )
         if context == "portfolio":
             return (
                 "pages_sitemap",
-                "Besides the gallery and about page, are any other pages needed (e.g., Packages/Services, Testimonials, Contact)?",
+                f"{quote_prefix}besides the gallery and about page, are any other pages needed (e.g., Packages/Services, Testimonials, Contact)?",
                 "Confirming the full page list prevents late additions during design.",
             )
-        if context == "ecommerce" or any(k in combined for k in ("product", "browse", "catalog", "cakes", "pastries", "baked")):
+        if context == "ecommerce" or any(k in combined for k in ("product", "browse", "catalog")):
             full_blob = " ".join(
                 f"{r.extracted_requirement} {' '.join(_all_quotes(r))}"
                 for r in by_param.values()
@@ -184,17 +185,17 @@ def _question_for_sub_requirement(
             if has_named_categories:
                 return (
                     "pages_sitemap",
-                    "Approximately how many products are expected, and are there any additional categories or standalone pages needed beyond what you mentioned?",
+                    f"{quote_prefix}approximately how many products are expected, and are there any additional categories or standalone pages needed beyond what you mentioned?",
                     "Product count and explicit page list determine catalog structure, design, and QA effort.",
                 )
             return (
                 "pages_sitemap",
-                "How many products and categories are expected, and which additional pages (not already implied) are needed?",
+                f"{quote_prefix}how many products and categories are expected, and which additional pages (not already implied) are needed?",
                 "Product count and explicit sitemap directly impact design, setup, and QA effort.",
             )
         return (
             "pages_sitemap",
-            "Which specific pages or sections should be included at launch?",
+            f"{quote_prefix}which specific pages or sections should be included at launch?",
             "An agreed sitemap is required to estimate design and build time accurately.",
         )
 
@@ -262,6 +263,12 @@ def _question_for_sub_requirement(
         )
 
     if param == RequirementParameter.DEADLINE:
+        if sub.supporting_quote:
+            return (
+                "deadline_target",
+                f'You mentioned "{sub.supporting_quote}" — what is your specific target launch date or timeframe?',
+                "Replacing relative urgency with a concrete target date prevents misaligned delivery expectations.",
+            )
         return (
             "deadline_target",
             "Is there a specific launch date?",
@@ -358,8 +365,34 @@ def generate_clarification_questions(
             )
         )
 
+    contradiction_params = {contradiction_parameter(c) for c in (contradictions or [])}
+    if contradictions:
+        for idx, c_text in enumerate(contradictions):
+            c_param = contradiction_parameter(c_text)
+            topic = (
+                "pages_sitemap"
+                if c_param == RequirementParameter.PAGES
+                else "deadline_target"
+                if c_param == RequirementParameter.DEADLINE
+                else f"contradiction_{c_param.value}"
+            )
+            _add_question(
+                f"q-contradiction-{idx + 1}",
+                topic,
+                c_param,
+                f"There appears to be a conflicting requirement ({c_param.value.lower()}): {c_text} Which direction should we follow?",
+                PriorityLevel.HIGH,
+                ["Scope", "Cost", "Timeline"],
+                "Contradictory statements must be resolved by the client before scoping or quoting.",
+            )
+
     q_counter = 0
     for req in requirements:
+        if req.parameter in contradiction_params and req.parameter in (
+            RequirementParameter.PAGES,
+            RequirementParameter.DEADLINE,
+        ):
+            continue
         subs = req.sub_requirements or [
             ValidatedSubRequirement(
                 id="fallback",
@@ -403,58 +436,115 @@ def generate_clarification_questions(
                 rationale,
             )
 
-    if contradictions:
-        for idx, c_text in enumerate(contradictions):
-            c_param = contradiction_parameter(c_text)
-            _add_question(
-                f"q-contradiction-{idx + 1}",
-                f"contradiction_{c_param.value}",
-                c_param,
-                f"There appears to be a conflicting requirement ({c_param.value.lower()}): {c_text} Which direction should we follow?",
-                PriorityLevel.HIGH,
-                ["Scope", "Cost", "Timeline"],
-                "Contradictory statements must be resolved by the client before scoping or quoting.",
-            )
-
     questions.sort(key=lambda q: _PRIORITY_ORDER[q.priority])
     return questions
 
 
+def _format_item(title: str, description: str) -> str:
+    t = (title or "").strip()
+    d = (description or "").strip()
+    if not d or d.lower() == t.lower():
+        return t
+    return f"{t}: {d}"
+
+
 def _build_deterministic_overview(requirements: list[ValidatedRequirement]) -> str:
     """
-    Build the project brief summary strictly in code from Confirmed items,
-    never broadening client wording, and listing unresolved topics only as 'to be confirmed'.
+    Build the project brief overview in plain sentences using only Confirmed items,
+    never broadening client wording or repeating a title as its description.
     """
-    confirmed_parts: list[str] = []
-    unresolved_params: list[str] = []
+    by_param = {r.parameter: r for r in requirements}
+    sentences: list[str] = []
 
-    for req in requirements:
-        subs = req.sub_requirements or []
-        confirmed_subs = [s for s in subs if s.status == RequirementStatus.CONFIRMED]
-        has_unresolved = any(s.status != RequirementStatus.CONFIRMED for s in subs)
+    def _confirmed_labels(param: RequirementParameter) -> list[str]:
+        req = by_param.get(param)
+        if not req:
+            return []
+        labels: list[str] = []
+        for s in req.sub_requirements:
+            if s.status == RequirementStatus.CONFIRMED:
+                val = (s.description or "").strip()
+                if val and val.lower() != s.title.strip().lower():
+                    labels.append(val)
+                else:
+                    labels.append(s.title.strip())
+        return labels
 
-        if confirmed_subs:
-            items_text = ", ".join(
-                f"{s.title} ({s.description})" if s.description and s.description.lower() != s.title.lower() else s.title
-                for s in confirmed_subs
-            )
-            confirmed_parts.append(f"{req.parameter.value}: {items_text}")
+    deliverables = _confirmed_labels(RequirementParameter.DELIVERABLE_TYPE)
+    if deliverables:
+        sentences.append(f"This project covers {', '.join(deliverables)}.")
 
-        if has_unresolved:
-            unresolved_params.append(req.parameter.value)
+    pages = _confirmed_labels(RequirementParameter.PAGES)
+    if pages:
+        sentences.append(f"Confirmed pages include {', '.join(pages)}.")
 
-    summary_sentences: list[str] = []
-    if confirmed_parts:
-        summary_sentences.append("Confirmed scope — " + "; ".join(confirmed_parts) + ".")
-    else:
-        summary_sentences.append("No confirmed requirements yet.")
+    features = _confirmed_labels(RequirementParameter.FEATURES)
+    if features:
+        sentences.append(f"Confirmed features include {', '.join(features)}.")
 
+    design = _confirmed_labels(RequirementParameter.DESIGN_AND_STYLE)
+    if design:
+        sentences.append(f"Confirmed design preferences: {', '.join(design)}.")
+
+    content = _confirmed_labels(RequirementParameter.CONTENT_OWNERSHIP)
+    if content:
+        sentences.append(f"Confirmed content arrangements: {', '.join(content)}.")
+
+    hosting = _confirmed_labels(RequirementParameter.HOSTING_AND_DEPLOYMENT)
+    if hosting:
+        sentences.append(f"Confirmed hosting details: {', '.join(hosting)}.")
+
+    deadlines = _confirmed_labels(RequirementParameter.DEADLINE)
+    if deadlines:
+        sentences.append(f"Confirmed dates: {', '.join(deadlines)}.")
+
+    budgets = _confirmed_labels(RequirementParameter.BUDGET)
+    if budgets:
+        sentences.append(f"Confirmed budget: {', '.join(budgets)}.")
+
+    approvals = _confirmed_labels(RequirementParameter.APPROVAL_RESPONSIBILITY)
+    if approvals:
+        sentences.append(f"Final approval: {', '.join(approvals)}.")
+
+    dod = _confirmed_labels(RequirementParameter.DEFINITION_OF_DONE)
+    if dod:
+        sentences.append(f"Completion criteria: {', '.join(dod)}.")
+
+    if not sentences:
+        sentences.append("No requirements have been confirmed yet.")
+
+    unresolved_params = [
+        r.parameter.value
+        for r in requirements
+        if any(s.status != RequirementStatus.CONFIRMED for s in (r.sub_requirements or []))
+    ]
     if unresolved_params:
-        summary_sentences.append(
-            "To be confirmed: " + ", ".join(unresolved_params) + "."
-        )
+        sentences.append(f"Still to be confirmed: {', '.join(unresolved_params)}.")
 
-    return " ".join(summary_sentences)
+    return " ".join(sentences)
+
+
+def format_client_questions_message(questions: list[ClarificationQuestion]) -> str:
+    """Format a short, polite message to the client with numbered clarification questions."""
+    if not questions:
+        return "Hi! Everything looks clear and we are ready to get started."
+    lines = [
+        "Hi! Thanks for sharing your project details. Before we get started, could you please clarify a few quick points?",
+        "",
+    ]
+    for idx, q in enumerate(questions, start=1):
+        lines.append(f"{idx}. {q.question}")
+    lines.extend(["", "Once we have these details, we can finalise the scope and timeline. Thanks!"])
+    return "\n".join(lines)
+
+
+def compute_readiness_status(questions: list[ClarificationQuestion]) -> tuple[bool, int, str]:
+    """Return (is_ready, high_priority_needed, status_line)."""
+    high_needed = sum(1 for q in questions if q.priority == PriorityLevel.HIGH)
+    if high_needed == 0:
+        return True, 0, "Ready to start"
+    noun = "answer" if high_needed == 1 else "answers"
+    return False, high_needed, f"Not ready to start: {high_needed} high-priority {noun} needed"
 
 
 def build_project_brief(
@@ -488,16 +578,17 @@ def build_project_brief(
                     w in f"{sub.title} {sub.description}".lower()
                     for w in ("exclusion", "excluded:", "do not want", "prohibited:")
                 )
+                item_label = _format_item(sub.title, sub.description)
                 if sub.status == RequirementStatus.CONFIRMED:
                     source_tag = "Added by you" if sub.added_by_user else f"Client quote: {quote_str}"
                     confirmed.append(
-                        f"{req.parameter.value} — {sub.title}: {sub.description} ({source_tag})"
+                        f"{req.parameter.value} — {item_label} ({source_tag})"
                     )
                     if req.parameter in deliverable_params and not is_exclusion:
-                        deliverables.append(f"[ ] {sub.title}: {sub.description}")
+                        deliverables.append(f"[ ] {item_label}")
                 elif sub.status == RequirementStatus.UNCLEAR:
                     unclear.append(
-                        f"{req.parameter.value} — {sub.title}: {sub.description} [To be confirmed] (Client quote: {quote_str})"
+                        f"{req.parameter.value} — {item_label} [To be confirmed] (Client quote: {quote_str})"
                     )
                 else:
                     missing.append(

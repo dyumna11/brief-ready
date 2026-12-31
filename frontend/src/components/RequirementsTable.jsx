@@ -269,6 +269,7 @@ export default function RequirementsTable({
                   return (
                     <div
                       key={sub.id}
+                      id={`req-card-${key}`}
                       onMouseEnter={triggerHighlight}
                       onClick={triggerHighlight}
                       className={`rounded-xl border px-3.5 py-2.5 transition ${
@@ -428,25 +429,24 @@ export default function RequirementsTable({
                                   <Plus className="h-3 w-3" />
                                   Add answer
                                 </button>
-                              ) : sub.status !== 'Confirmed' && hasQuotes ? (
+                              ) : sub.status === 'Unclear' ? (
                                 <button
                                   type="button"
-                                  title="Approve"
-                                  onClick={() => handleApprove(req.parameter, sub)}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100"
+                                  onClick={() => startAnswerMissing(req.parameter, sub)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
                                 >
-                                  <ThumbsUp className="h-3 w-3" />
-                                  Approve
+                                  <Check className="h-3 w-3" />
+                                  Set final answer
                                 </button>
                               ) : null}
                               <button
                                 type="button"
-                                title="Disapprove"
+                                title={sub.status === 'Missing' ? 'Not needed' : 'Disapprove'}
                                 onClick={() => onRemoveSubRequirement(req.parameter, sub.id)}
                                 className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
                               >
                                 <ThumbsDown className="h-3 w-3" />
-                                Disapprove
+                                {sub.status === 'Missing' ? 'Not needed' : 'Disapprove'}
                               </button>
                               <button
                                 type="button"

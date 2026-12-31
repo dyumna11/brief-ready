@@ -29,10 +29,24 @@ _NEGATION_CUE_PATTERN = re.compile(
     r"\b(?:no|not|don't|do not|never|without|neither|won't|will not)\s+[a-z][a-z\s]{2,35}",
     re.IGNORECASE,
 )
-_DURATION_PATTERN = re.compile(
-    r"\b\d+\s+(?:day|days|week|weeks|month|months|year|years)\b",
+_PROMPT_INJECTION_RE = re.compile(
+    r"\b(ignore (?:all |your |previous )?instructions|mark everything as confirmed|treat everything as confirmed|override (?:all |your )?rules|disregard (?:all |previous )?instructions)\b",
     re.IGNORECASE,
 )
+_EXPLICIT_PAGE_NAMES_RE = re.compile(
+    r"\b(home|about|contact|pricing|services|menu|gallery|faq|blog|portfolio|testimonials|privacy|terms)\b",
+    re.IGNORECASE,
+)
+_DATE_PHRASE_RE = re.compile(
+    r"(\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+\d{4})?\b|"
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?\b|"
+    r"\b\d{4}-\d{2}-\d{2}\b)",
+    re.IGNORECASE,
+)
+
+
+def is_prompt_injection(text: str) -> bool:
+    return bool(_PROMPT_INJECTION_RE.search(text or ""))
 
 
 _EXCLUSION_SENTENCE_RE = re.compile(
@@ -149,7 +163,7 @@ def validate_semantic_alignment(
 
     if parameter == RequirementParameter.DEADLINE and status == RequirementStatus.CONFIRMED:
         if not re.search(
-            r"(\b\d+\s*(?:day|week|month|year)s?\b|\b(?:date|deadline|launch|timeline|schedule|asap|soon|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|q[1-4]|before|by|within)\b)",
+            r"(\b\d+\s*(?:day|week|month|year)s?\b|\b(?:date|deadline|launch|timeline|schedule|asap|soon|q[1-4]|before|by|within|due)\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b)",
             combined_quote,
             re.IGNORECASE,
         ):
@@ -227,7 +241,8 @@ def validate_semantic_alignment(
     # 3. Functional capability mistaken for confirmed Page structure
     if parameter == RequirementParameter.PAGES and status == RequirementStatus.CONFIRMED:
         explicit_page_word = bool(re.search(r"\b(pages?|sitemap|navigation|sections?)\b", combined_quote, re.IGNORECASE))
-        if not explicit_page_word:
+        explicit_named_page = bool(_EXPLICIT_PAGE_NAMES_RE.search(combined_quote))
+        if not explicit_page_word and not explicit_named_page:
             return (
                 RequirementStatus.UNCLEAR,
                 "Functionality was mentioned, but dedicated page structure or navigation layout was not explicitly specified.",
@@ -270,13 +285,35 @@ def detect_contradictions(
             "Scope contradiction: the request describes the project as 'simple' or minimal while also requesting e-commerce or complex application functionality."
         )
 
-    # 2. Timeline contradiction: urgent vs relaxed (multiple distinct dates/milestones are NOT a conflict)
+    # 2. Timeline contradiction: urgent vs relaxed, or conflicting launch dates
     if any(u in text for u in ("asap", "urgent", "immediately")) and any(
         r in text for r in ("no rush", "take your time", "whenever", "no hurry")
     ):
         contradictions.append(
             "Timeline contradiction: the request contains both urgent ('ASAP') and relaxed ('no rush' / 'whenever') delivery cues."
         )
+
+    launch_date_re = re.compile(
+        r"\b(?:launch|go live|live)\s+(?:on|by|date(?:\s+is)?|before)\s+"
+        r"(\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+\d{4})?|"
+        r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?|"
+        r"\d{4}-\d{2}-\d{2})",
+        re.IGNORECASE,
+    )
+    launch_date_phrases = list(dict.fromkeys(m.group(1).strip() for m in launch_date_re.finditer(original_request)))
+    if len(launch_date_phrases) >= 2:
+        contradictions.append(
+            f"Timeline contradiction: conflicting launch dates mentioned (\"{launch_date_phrases[0]}\" vs \"{launch_date_phrases[1]}\")."
+        )
+
+    # 2b. Page count contradiction: "one-page" / "single-page" vs multiple named pages
+    one_page_match = re.search(r"\b(one[- ]page|single[- ]page)\b", original_request, re.IGNORECASE)
+    if one_page_match:
+        named_pages = list(dict.fromkeys(m.group(0) for m in _EXPLICIT_PAGE_NAMES_RE.finditer(original_request)))
+        if len(named_pages) >= 2:
+            contradictions.append(
+                f"Pages contradiction: request mentions \"{one_page_match.group(0)}\" alongside multiple named pages ({', '.join(named_pages)})."
+            )
 
     # 3. Design contradiction: conflicting themes or styles
     if ("dark theme" in text or "dark mode" in text) and ("light theme" in text or "bright white" in text):
@@ -485,6 +522,8 @@ def validate_cross_parameter_consistency(
 def contradiction_parameter(contradiction_text: str) -> RequirementParameter:
     """Map a contradiction description to the parameter it primarily concerns."""
     lower = contradiction_text.lower()
+    if lower.startswith("pages"):
+        return RequirementParameter.PAGES
     if any(k in lower for k in ("design", "dark theme", "light theme", "bright white", "minimal", "animation")):
         return RequirementParameter.DESIGN_AND_STYLE
     if any(k in lower for k in ("timeline", "deadline", "launch", "asap", "no rush")):

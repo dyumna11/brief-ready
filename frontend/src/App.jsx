@@ -21,7 +21,7 @@ import ProjectBriefCard, { formatBriefAsMarkdown } from './components/ProjectBri
 import RequirementsTable from './components/RequirementsTable'
 
 const FALLBACK_SAMPLE =
-  'Build a modern e-commerce website for my clothing brand. It should have product pages and a shopping cart. Make it simple and deliver it ASAP. I will provide the images.'
+  'hey! can u make a site for my bakery, like 5 or 6 pages, with a menu and whatsapp button. my cousin will send pics. want it before diwali if possible'
 
 function aggregateStatus(subs) {
   if (!subs || subs.length === 0) return 'Missing'
@@ -85,9 +85,9 @@ export default function App() {
   }
 
   const handleTryDemo = async () => {
-    const text = clientRequest.trim() || sampleRequest
-    setClientRequest(text)
-    await runAnalysis(text, true)
+    setClientRequest(sampleRequest)
+    setAttachedFileName('')
+    await runAnalysis(sampleRequest, true)
   }
 
   const handlePasteClipboard = async () => {
@@ -294,6 +294,21 @@ export default function App() {
     await applyRevalidation(updatedRequirements)
   }
 
+  const handleSelectCardFromQuote = (cardId) => {
+    setActiveTab('requirements')
+    setActiveHighlight({ id: cardId })
+    setTimeout(() => {
+      const el = document.getElementById(`req-card-${cardId}`)
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    }, 50)
+  }
+
+  const highPriorityNeeded = analysis
+    ? (analysis.clarification_questions || []).filter((q) => q.priority === 'High').length
+    : 0
+
   const tabs = analysis
     ? [
         {
@@ -337,6 +352,22 @@ export default function App() {
         }}
         summaryCounts={analysis?.summary_counts}
       />
+
+      {analysis && (
+        <div
+          className={`border-b px-4 py-2 text-center text-xs font-semibold ${
+            highPriorityNeeded === 0
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-amber-200 bg-amber-50 text-amber-900'
+          }`}
+        >
+          {highPriorityNeeded === 0
+            ? 'Ready to start'
+            : `Not ready to start: ${highPriorityNeeded} high-priority ${
+                highPriorityNeeded === 1 ? 'answer' : 'answers'
+              } needed`}
+        </div>
+      )}
 
       {/* LANDING VIEW */}
       {!analysis ? (
@@ -408,17 +439,34 @@ export default function App() {
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
                 <div className="flex items-center gap-2">
                   <AlertCircle className="h-4 w-4 shrink-0" />
-                  <span>{error}</span>
+                  <span>
+                    {error.toLowerCase().includes('api_key') || error.toLowerCase().includes('not configured')
+                      ? 'No LLM API key is configured. Add LLM_API_KEY in .env or try the built-in Demo sample.'
+                      : error}
+                  </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => runAnalysis(null, false)}
-                  disabled={loading}
-                  className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  Retry
-                </button>
+                <div className="flex items-center gap-2">
+                  {(error.toLowerCase().includes('api_key') || error.toLowerCase().includes('not configured')) && (
+                    <button
+                      type="button"
+                      onClick={handleTryDemo}
+                      disabled={loading}
+                      className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-700"
+                    >
+                      <Sparkles className="h-3 w-3" />
+                      Try Demo Sample
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => runAnalysis(null, false)}
+                    disabled={loading}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    Retry
+                  </button>
+                </div>
               </div>
             )}
 
@@ -548,7 +596,9 @@ export default function App() {
             <div className="lg:col-span-5 lg:sticky lg:top-6 lg:self-start">
               <ClientRequestPanel
                 originalRequest={analysis.original_request}
+                requirements={analysis.requirements}
                 activeHighlight={activeHighlight}
+                onSelectCard={handleSelectCardFromQuote}
               />
             </div>
           </div>

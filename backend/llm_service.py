@@ -29,9 +29,9 @@ from schemas import (
 )
 
 DEMO_SAMPLE_REQUEST = (
-    "Build a modern e-commerce website for my clothing brand. "
-    "It should have product pages and a shopping cart. "
-    "Make it simple and deliver it ASAP. I will provide the images."
+    "hey! can u make a site for my bakery, like 5 or 6 pages, "
+    "with a menu and whatsapp button. my cousin will send pics. "
+    "want it before diwali if possible"
 )
 
 
@@ -311,7 +311,136 @@ def get_demo_extraction(client_request: str) -> LLMExtractionResult:
     Deterministic offline demo extractor so BriefReady can be demonstrated
     without an external LLM API key while still preserving exact verbatim quotes.
     """
+    from schemas import LLMExtractedSubRequirement
+
     text = client_request.strip()
+
+    if text.lower() == DEMO_SAMPLE_REQUEST.lower():
+        return LLMExtractionResult(
+            project_summary="Bakery website with menu and WhatsApp button.",
+            requirements=[
+                LLMExtractedRequirement(
+                    parameter=RequirementParameter.DELIVERABLE_TYPE,
+                    extracted_requirement="Bakery website",
+                    status=RequirementStatus.CONFIRMED,
+                    sub_requirements=[
+                        LLMExtractedSubRequirement(
+                            title="Website type",
+                            description="Bakery website",
+                            status=RequirementStatus.CONFIRMED,
+                            supporting_quote="site for my bakery",
+                            supporting_quotes=["site for my bakery"],
+                        )
+                    ],
+                ),
+                LLMExtractedRequirement(
+                    parameter=RequirementParameter.PAGES,
+                    extracted_requirement="5 or 6 pages (exact pages unspecified)",
+                    status=RequirementStatus.UNCLEAR,
+                    sub_requirements=[
+                        LLMExtractedSubRequirement(
+                            title="Page count and list",
+                            description="Around 5 or 6 pages, specific pages not named",
+                            status=RequirementStatus.UNCLEAR,
+                            supporting_quote="like 5 or 6 pages",
+                            supporting_quotes=["like 5 or 6 pages"],
+                            ambiguity_reason="Approximate page count ('like 5 or 6 pages') without naming each page.",
+                        )
+                    ],
+                ),
+                LLMExtractedRequirement(
+                    parameter=RequirementParameter.FEATURES,
+                    extracted_requirement="Menu and WhatsApp button",
+                    status=RequirementStatus.CONFIRMED,
+                    sub_requirements=[
+                        LLMExtractedSubRequirement(
+                            title="Menu",
+                            description="Menu",
+                            status=RequirementStatus.CONFIRMED,
+                            supporting_quote="a menu",
+                            supporting_quotes=["a menu"],
+                        ),
+                        LLMExtractedSubRequirement(
+                            title="WhatsApp button",
+                            description="WhatsApp button",
+                            status=RequirementStatus.CONFIRMED,
+                            supporting_quote="whatsapp button",
+                            supporting_quotes=["whatsapp button"],
+                        ),
+                    ],
+                ),
+                LLMExtractedRequirement(
+                    parameter=RequirementParameter.DESIGN_AND_STYLE,
+                    extracted_requirement="Not mentioned",
+                    status=RequirementStatus.MISSING,
+                ),
+                LLMExtractedRequirement(
+                    parameter=RequirementParameter.CONTENT_OWNERSHIP,
+                    extracted_requirement="Cousin will send pics",
+                    status=RequirementStatus.CONFIRMED,
+                    sub_requirements=[
+                        LLMExtractedSubRequirement(
+                            title="Photos",
+                            description="Client's cousin will send pics",
+                            status=RequirementStatus.CONFIRMED,
+                            supporting_quote="my cousin will send pics",
+                            supporting_quotes=["my cousin will send pics"],
+                        )
+                    ],
+                ),
+                LLMExtractedRequirement(
+                    parameter=RequirementParameter.HOSTING_AND_DEPLOYMENT,
+                    extracted_requirement="Not mentioned",
+                    status=RequirementStatus.MISSING,
+                ),
+                LLMExtractedRequirement(
+                    parameter=RequirementParameter.DEADLINE,
+                    extracted_requirement="Before Diwali if possible",
+                    status=RequirementStatus.UNCLEAR,
+                    sub_requirements=[
+                        LLMExtractedSubRequirement(
+                            title="Target launch date",
+                            description="Before Diwali if possible",
+                            status=RequirementStatus.UNCLEAR,
+                            supporting_quote="before diwali if possible",
+                            supporting_quotes=["before diwali if possible"],
+                            ambiguity_reason="Tentative festival target ('if possible') without a firm calendar date.",
+                        )
+                    ],
+                ),
+                LLMExtractedRequirement(
+                    parameter=RequirementParameter.BUDGET,
+                    extracted_requirement="Not mentioned",
+                    status=RequirementStatus.MISSING,
+                ),
+                LLMExtractedRequirement(
+                    parameter=RequirementParameter.APPROVAL_RESPONSIBILITY,
+                    extracted_requirement="Not mentioned",
+                    status=RequirementStatus.MISSING,
+                ),
+                LLMExtractedRequirement(
+                    parameter=RequirementParameter.DEFINITION_OF_DONE,
+                    extracted_requirement="Not mentioned",
+                    status=RequirementStatus.MISSING,
+                ),
+            ],
+            unsupported_suggestions=[
+                LLMSuggestion(
+                    title="Order tracking",
+                    description="Customer-facing order status lookup.",
+                    related_parameter=RequirementParameter.FEATURES,
+                    reason="Order tracking was not requested by the client.",
+                ),
+                LLMSuggestion(
+                    title="Online ordering and payment checkout",
+                    description="Cart and online payment gateway for bakery orders.",
+                    related_parameter=RequirementParameter.FEATURES,
+                    reason="Online ordering and payments were not requested; the client only asked for a menu and WhatsApp button.",
+                ),
+            ],
+            contradictions=[],
+        )
+
     reqs: list[LLMExtractedRequirement] = []
 
     # 1. Deliverable / Project type
