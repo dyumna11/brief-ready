@@ -4,6 +4,7 @@ import re
 
 from schemas import (
     ClarificationQuestion,
+    ExplicitExclusion,
     PriorityLevel,
     ProjectBrief,
     RequirementParameter,
@@ -11,6 +12,7 @@ from schemas import (
     ValidatedRequirement,
     ValidatedSubRequirement,
 )
+from validation_pipeline import contradiction_parameter
 
 HUMAN_REVIEW_NOTICE = (
     "Human review required: Exact quote matching confirms that the text appears verbatim in the "
@@ -37,6 +39,15 @@ _PRIORITY_ORDER = {
     PriorityLevel.LOW: 2,
 }
 
+_BUDGET_RANGE_RE = re.compile(
+    r"([$€£¥₹]\s*\d(?:[\d,]*\d)?\s*[–-]\s*[$€£¥₹]?\s*\d(?:[\d,]*\d)?)",
+    re.IGNORECASE,
+)
+_BUDGET_SINGLE_RE = re.compile(
+    r"([$€£¥₹]\s*\d(?:[\d,]*\d)?|\b(?:rs\.?|inr)\s*\d(?:[\d,]*\d)?)",
+    re.IGNORECASE,
+)
+
 
 def _all_quotes(item: ValidatedRequirement | ValidatedSubRequirement) -> list[str]:
     if item.supporting_quotes:
@@ -55,9 +66,35 @@ def _infer_context(by_param: dict[RequirementParameter, ValidatedRequirement]) -
         return "booking"
     if any(k in blob for k in ("photographer", "photography", "portfolio", "gallery")):
         return "portfolio"
-    if any(k in blob for k in ("e-commerce", "ecommerce", "shopping cart", "product pages")):
+    if any(k in blob for k in ("e-commerce", "ecommerce", "shopping cart", "product pages", "bakery", "cakes", "products")):
         return "ecommerce"
     return "general"
+
+
+def _has_confirmed_update_ownership(by_param: dict[RequirementParameter, ValidatedRequirement]) -> bool:
+    for param in (RequirementParameter.CONTENT_OWNERSHIP, RequirementParameter.FEATURES):
+        req = by_param.get(param)
+        if not req:
+            continue
+        for sub in req.sub_requirements:
+            if sub.status != RequirementStatus.CONFIRMED:
+                continue
+            blob = f"{sub.title} {sub.description} {' '.join(_all_quotes(sub))}".lower()
+            if any(
+                k in blob
+                for k in (
+                    "update",
+                    "manage",
+                    "myself",
+                    "ourselves",
+                    "owner-managed",
+                    "business manager",
+                    "managers",
+                    "staff will",
+                )
+            ):
+                return True
+    return False
 
 
 def _question_for_sub_requirement(
@@ -65,32 +102,47 @@ def _question_for_sub_requirement(
     sub: ValidatedSubRequirement,
     by_param: dict[RequirementParameter, ValidatedRequirement],
     context: str,
-) -> tuple[str, str]:
+    exclusions: list[ExplicitExclusion] | None = None,
+) -> tuple[str, str, str] | None:
+    """Return (semantic_topic_key, question_text, rationale) or None if already resolved."""
     title_lower = sub.title.lower()
     combined = f"{sub.title} {sub.description} {' '.join(_all_quotes(sub))}".lower()
+    updates_confirmed = _has_confirmed_update_ownership(by_param)
+    exclusions_list = exclusions or []
 
     if param == RequirementParameter.FEATURES:
-        if any(k in combined for k in ("payment", "checkout", "shopping cart", "cart")):
+        if any(k in combined for k in ("payment", "checkout", "shopping cart", "cart", "order")):
+            if _is_excluded(("payment", "pay online"), exclusions_list):
+                return (
+                    "payment_method",
+                    "Since online payments are excluded, should the cart/orders collect enquiries or support pay on collection/delivery?",
+                    "Clarifying the offline order workflow avoids ambiguity without suggesting excluded online payments.",
+                )
             return (
-                "Should customers complete online payments or submit enquiries?",
-                "Online checkout and payment integration significantly expand scope, compliance, and cost compared to an enquiry-only cart.",
+                "payment_method",
+                "Should customers pay online, pay on delivery, or submit enquiries without online payment?",
+                "Payment method selection determines checkout flow, gateway integration, and compliance scope.",
             )
         if any(k in combined for k in ("booking", "appointment")):
             return (
+                "booking_approval",
                 "Should booking requests be automatically confirmed or manually approved by staff?",
                 "Automated scheduling vs manual staff approval affects backend workflow and calendar integration.",
             )
         if "gallery" in combined:
             return (
+                "gallery_behavior",
                 "Should the photo gallery include category filters, a lightbox view, or image captions?",
                 "Clarifying gallery behaviour avoids rework during UI implementation.",
             )
         if sub.status == RequirementStatus.UNCLEAR:
             return (
+                f"feature_{title_lower}",
                 f"What exact behaviour is expected for '{sub.title}'?",
                 "Clarifying unresolved feature behaviour prevents scope creep.",
             )
         return (
+            "features_general",
             "Do you need any interactive features beyond static pages (e.g., contact forms, search, or integrations)?",
             "Unstated functional requirements can substantially alter development effort.",
         )
@@ -98,10 +150,12 @@ def _question_for_sub_requirement(
     if param == RequirementParameter.DELIVERABLE_TYPE:
         if "simple" in combined and any(k in combined for k in ("e-commerce", "ecommerce", "cart")):
             return (
+                "deliverable_scope",
                 "Are you expecting a lightweight storefront or a custom-built e-commerce store?",
                 "Resolving this tension sets the technical architecture and baseline budget.",
             )
         return (
+            "deliverable_type",
             "Are you expecting a marketing website, a full e-commerce store, or a custom web application?",
             "Defining the core deliverable type determines platform choice and architecture.",
         )
@@ -109,52 +163,80 @@ def _question_for_sub_requirement(
     if param == RequirementParameter.PAGES:
         if context == "booking":
             return (
+                "pages_sitemap",
                 "Which specific pages are needed (e.g., Home, Services & Pricing, Booking, About, Contact)?",
                 "An agreed sitemap is required to estimate design and build time accurately.",
             )
         if context == "portfolio":
             return (
+                "pages_sitemap",
                 "Besides the gallery and about page, are any other pages needed (e.g., Packages/Services, Testimonials, Contact)?",
                 "Confirming the full page list prevents late additions during design.",
             )
-        if context == "ecommerce" or any(k in combined for k in ("product", "browse", "catalog")):
+        if context == "ecommerce" or any(k in combined for k in ("product", "browse", "catalog", "cakes", "pastries", "baked")):
+            full_blob = " ".join(
+                f"{r.extracted_requirement} {' '.join(_all_quotes(r))}"
+                for r in by_param.values()
+            ).lower()
+            has_named_categories = any(
+                k in full_blob for k in ("cakes", "pastries", "baked goods", "clothing", "categories")
+            )
+            if has_named_categories:
+                return (
+                    "pages_sitemap",
+                    "Approximately how many products are expected, and are there any additional categories or standalone pages needed beyond what you mentioned?",
+                    "Product count and explicit page list determine catalog structure, design, and QA effort.",
+                )
             return (
-                "How many products and categories are expected, and which supporting pages (Home, About, Contact, Policies) are needed?",
-                "Product count and sitemap directly impact design, setup, and QA effort.",
+                "pages_sitemap",
+                "How many products and categories are expected, and which additional pages (not already implied) are needed?",
+                "Product count and explicit sitemap directly impact design, setup, and QA effort.",
             )
         return (
+            "pages_sitemap",
             "Which specific pages or sections should be included at launch?",
             "An agreed sitemap is required to estimate design and build time accurately.",
         )
 
     if param == RequirementParameter.DESIGN_AND_STYLE:
-        if "brand" in title_lower or "logo" in title_lower:
+        design_req = by_param.get(RequirementParameter.DESIGN_AND_STYLE)
+        confirmed_colours = None
+        if design_req:
+            for s in design_req.sub_requirements:
+                if s.status == RequirementStatus.CONFIRMED and any(
+                    k in s.title.lower() for k in ("colour", "color", "palette")
+                ):
+                    confirmed_colours = s.supporting_quote or s.description
+                    break
+        if confirmed_colours:
             return (
-                "Do you have existing brand guidelines (logo, colours, fonts) or should visual identity be created?",
-                "Knowing whether brand assets exist affects design scope and timeline.",
-            )
-        if "colour" in title_lower or "color" in title_lower or "theme" in title_lower:
-            return (
-                "Do you have specific colour hex codes or 2–3 reference websites that match your preferred style?",
-                "Subjective style or colour preferences need concrete visual references to avoid revisions.",
+                "design_visual_direction",
+                f"With your stated colour preference ({confirmed_colours}), do you have 2–3 visual reference websites to resolve the overall style direction?",
+                "Visual references resolve style ambiguity while preserving your confirmed colour palette.",
             )
         return (
-            "Do you have existing brand guidelines (logo, colours, fonts) or 2–3 reference websites you like?",
-            "Subjective style terms need concrete visual references to avoid costly design revisions.",
+            "design_visual_direction",
+            "Do you have existing brand guidelines (logo, colours, fonts) or 2–3 visual reference websites you like?",
+            "Brand assets and visual references align design direction without costly revisions.",
         )
 
     if param == RequirementParameter.CONTENT_OWNERSHIP:
-        if "update" in title_lower or "manage" in title_lower or "cms" in title_lower:
+        if updates_confirmed and any(k in title_lower for k in ("update", "manage", "price", "availability", "cms")):
+            return None
+        if "not decided" in combined or "who will manage" in combined:
             return (
-                "Who will manage ongoing content or product updates after launch?",
-                "Post-launch update ownership determines whether an admin/CMS workflow is needed.",
+                "content_ownership",
+                "Who will provide initial copy/photos, and who will manage content updates after launch?",
+                "Clarifying initial content delivery and post-launch ownership avoids launch delays.",
             )
         if "image" in combined or "photo" in combined:
             return (
+                "content_ownership",
                 "Will you also provide written copy and legal pages (Privacy/Terms), or should copywriting be included?",
                 "Missing copy is one of the most common causes of website launch delays.",
             )
         return (
+            "content_ownership",
             "Who will provide the website copy, images, and legal pages, and by when?",
             "Content readiness directly gates design finalization and launch dates.",
         )
@@ -167,84 +249,93 @@ def _question_for_sub_requirement(
                 s.status == RequirementStatus.CONFIRMED and "domain" in s.title.lower()
                 for s in hosting_req.sub_requirements
             )
-        if domain_confirmed or ("hosting" in title_lower and "domain" not in title_lower):
+        if domain_confirmed:
             return (
-                "Would you like us to recommend and set up hosting and deployment, or do you have a preferred provider?",
-                "Hosting setup, SSL, and deployment ownership affect both upfront and recurring costs.",
-            )
-        if context == "ecommerce":
-            return (
-                "Do you have a domain and hosting provider, and who will update products and inventory after launch?",
-                "Hosting setup and post-launch product/inventory management determine platform choice.",
-            )
-        if context == "booking":
-            return (
-                "Do you have a domain and hosting provider, and who will manage service and appointment updates after launch?",
-                "Hosting setup and booking administration affect platform selection and maintenance.",
-            )
-        if context == "portfolio":
-            return (
-                "Do you have a domain and hosting provider, and how would you like to upload and organise new gallery photos after launch?",
-                "Hosting and gallery update workflow determine whether a CMS is needed.",
+                "hosting_and_deployment",
+                "Which hosting provider do you prefer (if any), and who will handle deployment and ongoing hosting management?",
+                "Hosting provider selection, deployment, and ongoing management affect both upfront and recurring costs.",
             )
         return (
-            "Do you already have a domain name and hosting provider, or should we set up and manage deployment?",
-            "Hosting setup, SSL, and ongoing maintenance affect both upfront and recurring costs.",
+            "hosting_and_deployment",
+            "Who will arrange and manage domain registration, hosting, and deployment?",
+            "Clarifying domain, hosting, and deployment ownership avoids launch bottlenecks and recurring cost surprises.",
         )
 
     if param == RequirementParameter.DEADLINE:
         return (
+            "deadline_target",
             "Is there a specific launch date?",
             "Replacing relative urgency with a concrete target date prevents misaligned delivery expectations.",
         )
 
     if param == RequirementParameter.BUDGET:
         if sub.status == RequirementStatus.UNCLEAR:
-            amount_match = re.search(
-                r"([$€£¥₹]\s*\d(?:[\d,]*\d)?(?:\s*[–-]\s*[$€£¥₹]?\s*\d(?:[\d,]*\d)?)?|\b(?:rs\.?|inr)\s*\d(?:[\d,]*\d)?)",
-                f"{sub.description} {' '.join(_all_quotes(sub))}",
-                re.IGNORECASE,
-            )
-            budget_ref = amount_match.group(0) if amount_match else "the stated budget"
+            text_for_budget = f"{sub.description} {' '.join(_all_quotes(sub))}"
+            range_match = _BUDGET_RANGE_RE.search(text_for_budget)
+            if range_match:
+                budget_range = range_match.group(0).strip()
+                return (
+                    "budget_clarification",
+                    f"Is the {budget_range} range flexible depending on scope, or does it represent your current spending limit?",
+                    "Clarifying whether the stated budget range is flexible or a hard cap aligns scope with cost.",
+                )
+            single_match = _BUDGET_SINGLE_RE.search(text_for_budget)
+            budget_ref = single_match.group(0).strip() if single_match else "the stated budget"
             return (
+                "budget_clarification",
                 f"Is {budget_ref} a firm ceiling or flexible depending on the final feature set?",
                 "Clarifying whether the stated figure is fixed or flexible aligns scope with cost.",
             )
         return (
+            "budget_clarification",
             "What budget range have you allocated for this project?",
             "Budget alignment ensures proposed technical and design solutions are realistic.",
         )
 
     if param == RequirementParameter.APPROVAL_RESPONSIBILITY:
         return (
+            "approval_owner",
             "Who provides final approval?",
             "Clear approval ownership prevents conflicting feedback and review bottlenecks.",
         )
 
     # DEFINITION_OF_DONE
     return (
+        "definition_of_done",
         "What measurable criteria (target devices/browsers, speed, or sign-off checks) define launch readiness?",
         "Explicit completion criteria prevent ambiguity at handover and final invoicing.",
     )
 
 
+def _is_excluded(topic_keywords: tuple[str, ...], exclusions: list[ExplicitExclusion]) -> bool:
+    for excl in exclusions:
+        blob = f"{excl.affected_feature} {excl.supporting_quote}".lower()
+        if any(k in blob for k in topic_keywords):
+            return True
+    return False
+
+
 def generate_clarification_questions(
     requirements: list[ValidatedRequirement],
     contradictions: list[str] | None = None,
+    exclusions: list[ExplicitExclusion] | None = None,
 ) -> list[ClarificationQuestion]:
     """
-    Generate prioritised, deduplicated clarification questions from unresolved
-    sub-requirements while skipping already-Confirmed details.
+    Generate prioritised, semantically deduplicated clarification questions from
+    unresolved sub-requirements while suppressing already-Confirmed information.
     """
+    exclusions_list = exclusions or []
     by_param: dict[RequirementParameter, ValidatedRequirement] = {
         r.parameter: r for r in requirements
     }
     context = _infer_context(by_param)
     questions: list[ClarificationQuestion] = []
-    seen_questions: set[str] = set()
+    seen_topics: set[str] = set()
+    seen_texts: set[str] = set()
 
     def _add_question(
         qid: str,
+        topic_key: str,
         parameter: RequirementParameter,
         text: str,
         priority: PriorityLevel,
@@ -252,9 +343,10 @@ def generate_clarification_questions(
         rationale: str,
     ) -> None:
         normalized = text.strip().lower()
-        if normalized in seen_questions:
+        if topic_key in seen_topics or normalized in seen_texts:
             return
-        seen_questions.add(normalized)
+        seen_topics.add(topic_key)
+        seen_texts.add(normalized)
         questions.append(
             ClarificationQuestion(
                 id=qid,
@@ -286,6 +378,11 @@ def generate_clarification_questions(
             if sub.status == RequirementStatus.CONFIRMED:
                 continue
 
+            q_result = _question_for_sub_requirement(req.parameter, sub, by_param, context, exclusions_list)
+            if q_result is None:
+                continue
+
+            topic_key, q_text, rationale = q_result
             q_counter += 1
             priority, impact_areas = _PRIORITY_MAP.get(
                 req.parameter, (PriorityLevel.MEDIUM, ["Scope"])
@@ -296,9 +393,9 @@ def generate_clarification_questions(
             ):
                 priority = PriorityLevel.HIGH
 
-            q_text, rationale = _question_for_sub_requirement(req.parameter, sub, by_param, context)
             _add_question(
                 f"q-{q_counter}",
+                topic_key,
                 req.parameter,
                 q_text,
                 priority,
@@ -314,30 +411,47 @@ def generate_clarification_questions(
             + _all_quotes(features_req)
             + [f"{s.title} {s.description} {' '.join(_all_quotes(s))}" for s in features_req.sub_requirements]
         ).lower()
-        if any(k in feat_combined for k in ("shopping cart", "cart")) and not any(
-            k in feat_combined for k in ("payment", "stripe", "razorpay", "paypal", "upi", "checkout")
-        ):
+        if any(k in feat_combined for k in ("shopping cart", "cart", "place orders", "ordering")) and not any(
+            k in feat_combined
+            for k in (
+                "payment",
+                "stripe",
+                "razorpay",
+                "paypal",
+                "upi",
+                "checkout",
+                "on collection",
+                "on delivery",
+                "cash on",
+                "pay in person",
+            )
+        ) and not _is_excluded(("payment", "pay online"), exclusions_list):
             _add_question(
                 "q-payment-scope",
+                "payment_method",
                 RequirementParameter.FEATURES,
-                "Should customers complete online payments or submit enquiries?",
+                "Should customers pay online, pay on delivery, or submit enquiries without online payment?",
                 PriorityLevel.HIGH,
                 ["Scope", "Cost", "Timeline"],
-                "Online payment processing was not requested; confirming checkout vs enquiry-only cart drives architecture and cost.",
+                "Payment method selection determines checkout flow, gateway integration, and compliance scope.",
             )
         if any(k in feat_combined for k in ("booking", "appointment")):
             if not any(k in feat_combined for k in ("auto-confirm", "automatically confirmed", "manual approval", "staff approval")):
                 _add_question(
                     "q-booking-approval",
+                    "booking_approval",
                     RequirementParameter.FEATURES,
                     "Should booking requests be automatically confirmed or manually approved by staff?",
                     PriorityLevel.HIGH,
                     ["Scope", "Cost", "Delivery expectations"],
                     "Receiving a booking request does not specify whether staff must approve appointments before confirmation.",
                 )
-            if not any(k in feat_combined for k in ("whatsapp", "sms", "reminder")):
+            if not any(k in feat_combined for k in ("whatsapp", "sms", "reminder")) and not _is_excluded(
+                ("whatsapp", "reminder"), exclusions_list
+            ):
                 _add_question(
                     "q-booking-reminders",
+                    "booking_reminders",
                     RequirementParameter.FEATURES,
                     "Should clients only receive a submission acknowledgement, or do you also want automated appointment reminders?",
                     PriorityLevel.MEDIUM,
@@ -349,11 +463,41 @@ def generate_clarification_questions(
         ):
             _add_question(
                 "q-gallery-behavior",
+                "gallery_behavior",
                 RequirementParameter.FEATURES,
                 "Should the photo gallery include category filters, a lightbox view, or image captions?",
                 PriorityLevel.MEDIUM,
                 ["Scope", "Delivery expectations"],
                 "Clarifying gallery behaviour avoids rework during UI implementation.",
+            )
+
+    if _has_confirmed_update_ownership(by_param):
+        all_blob = " ".join(
+            f"{r.extracted_requirement} {' '.join(_all_quotes(r))}"
+            for r in by_param.values()
+        ).lower()
+        if not any(f in all_blob for f in ("daily", "weekly", "monthly", "occasionally", "real-time", "every day")):
+            _add_question(
+                "q-update-frequency",
+                "update_frequency",
+                RequirementParameter.CONTENT_OWNERSHIP,
+                "How frequently will product information, pricing, and availability be updated?",
+                PriorityLevel.LOW,
+                ["Scope", "Delivery expectations"],
+                "Update frequency helps determine whether a lightweight editor or full admin workflow is most practical.",
+            )
+
+    if contradictions:
+        for idx, c_text in enumerate(contradictions):
+            c_param = contradiction_parameter(c_text)
+            _add_question(
+                f"q-contradiction-{idx + 1}",
+                f"contradiction_{c_param.value}",
+                c_param,
+                f"There appears to be a conflicting requirement ({c_param.value.lower()}): {c_text} Which direction should we follow?",
+                PriorityLevel.HIGH,
+                ["Scope", "Cost", "Timeline"],
+                "Contradictory statements must be resolved by the client before scoping or quoting.",
             )
 
     questions.sort(key=lambda q: _PRIORITY_ORDER[q.priority])
@@ -364,11 +508,16 @@ def build_project_brief(
     project_summary: str,
     requirements: list[ValidatedRequirement],
     questions: list[ClarificationQuestion],
+    exclusions: list[ExplicitExclusion] | None = None,
 ) -> ProjectBrief:
     """Assemble the structured, editable project brief from validated sub-requirements."""
     confirmed: list[str] = []
     unclear: list[str] = []
     missing: list[str] = []
+    excluded: list[str] = [
+        f"{e.affected_feature} ({e.scope_or_timeframe}) — Client quote: \"{e.supporting_quote}\""
+        for e in (exclusions or [])
+    ]
 
     for req in requirements:
         if req.sub_requirements:
@@ -408,6 +557,7 @@ def build_project_brief(
     return ProjectBrief(
         project_overview=project_summary,
         confirmed_requirements=confirmed,
+        excluded_requirements=excluded,
         unclear_decisions=unclear,
         missing_information=missing,
         questions_for_client=question_lines,

@@ -21,13 +21,16 @@ from llm_service import (
     extract_requirements_with_llm,
     get_demo_extraction,
 )
-from requirement_engine import evaluate_requirements
+from requirement_engine import evaluate_requirements, revalidate_requirements, run_validation_checks
+from validation_pipeline import extract_explicit_exclusions
 from schemas import (
     AnalyseRequest,
     AnalyseResponse,
     ClarificationQuestion,
     GenerateQuestionsRequest,
     RequirementStatus,
+    RevalidateRequest,
+    RevalidateResponse,
 )
 
 # Load .env from project root or backend directory if present
@@ -94,8 +97,12 @@ async def analyse_request(payload: AnalyseRequest) -> AnalyseResponse:
     validated_reqs, suggestions, contradictions = evaluate_requirements(
         client_request, extraction
     )
-    questions = generate_clarification_questions(validated_reqs, contradictions)
-    brief = build_project_brief(extraction.project_summary, validated_reqs, questions)
+    completeness_warnings, consistency_warnings, cross_param_recs, validation_issues = run_validation_checks(
+        client_request, validated_reqs
+    )
+    exclusions = extract_explicit_exclusions(client_request, validated_reqs)
+    questions = generate_clarification_questions(validated_reqs, contradictions, exclusions)
+    brief = build_project_brief(extraction.project_summary, validated_reqs, questions, exclusions)
 
     relevant_reqs = [r for r in validated_reqs if r.is_relevant]
     summary_counts = {
@@ -112,6 +119,11 @@ async def analyse_request(payload: AnalyseRequest) -> AnalyseResponse:
         requirements=validated_reqs,
         unsupported_suggestions=suggestions,
         contradictions=contradictions,
+        completeness_warnings=completeness_warnings,
+        consistency_warnings=consistency_warnings,
+        cross_parameter_recommendations=cross_param_recs,
+        validation_issues=validation_issues,
+        exclusions=exclusions,
         clarification_questions=questions,
         brief=brief,
         human_review_notice=HUMAN_REVIEW_NOTICE,
@@ -124,4 +136,39 @@ def generate_questions_endpoint(
 ) -> list[ClarificationQuestion]:
     return generate_clarification_questions(
         payload.requirements, payload.contradictions
+    )
+
+
+@app.post("/revalidate", response_model=RevalidateResponse)
+def revalidate_endpoint(payload: RevalidateRequest) -> RevalidateResponse:
+    revalidated_reqs, contradictions = revalidate_requirements(
+        payload.client_request, payload.requirements, payload.contradictions
+    )
+    completeness_warnings, consistency_warnings, cross_param_recs, validation_issues = run_validation_checks(
+        payload.client_request, revalidated_reqs
+    )
+    exclusions = extract_explicit_exclusions(payload.client_request, revalidated_reqs)
+    questions = generate_clarification_questions(revalidated_reqs, contradictions, exclusions)
+    brief = build_project_brief(
+        payload.project_summary or "Revalidated project brief.",
+        revalidated_reqs,
+        questions,
+        exclusions,
+    )
+    summary_counts = {
+        "confirmed": sum(1 for r in revalidated_reqs if r.status == RequirementStatus.CONFIRMED),
+        "unclear": sum(1 for r in revalidated_reqs if r.status == RequirementStatus.UNCLEAR),
+        "missing": sum(1 for r in revalidated_reqs if r.status == RequirementStatus.MISSING),
+    }
+    return RevalidateResponse(
+        summary_counts=summary_counts,
+        requirements=revalidated_reqs,
+        contradictions=contradictions,
+        completeness_warnings=completeness_warnings,
+        consistency_warnings=consistency_warnings,
+        cross_parameter_recommendations=cross_param_recs,
+        validation_issues=validation_issues,
+        exclusions=exclusions,
+        clarification_questions=questions,
+        brief=brief,
     )

@@ -75,16 +75,20 @@ CRITICAL RULES:
 3. "Confirmed" or "Unclear" MUST include `supporting_quotes` (1 or more exact verbatim substrings) and `supporting_quote` (the primary exact verbatim substring). Every material claim MUST have a matching verbatim quote copied from ONE contiguous sentence/line of the client's message. Never stitch phrases from different sentences, never use "...", and never paraphrase or invent quotes.
 4. "Missing" MUST have `supporting_quote: null` and `supporting_quotes: []`.
 5. Extraction precision rules:
+   - Negations & Constraints:
+     * Explicit exclusions ("do not want online payments", "never collect payment information", "don't want customer accounts") and hard constraints ("must not exceed ₹50,000", "don't want the project to exceed ₹50,000") MUST be marked "Confirmed" and MUST preserve the negation/limit in `description` (e.g., "Excluded: online payments at launch", "Maximum budget: ₹50,000 (must not exceed)").
+     * Uncertain or undecided negations ("might not need a mobile application", "haven't selected a hosting provider") MUST be marked "Unclear".
    - Tentative or conditional language ("ideally", "approximately", "around", "if possible", "depending on scope", "open to suggestions", "can discuss", "not decided yet", "haven't purchased") MUST be classified as "Unclear", never "Confirmed".
    - Budget: preserve exact currency symbols, numbers, and ranges verbatim (e.g., "₹35,000", "₹40,000–₹50,000", "₹50,000").
-   - Features: extract ALL explicitly requested functional features. Do not infer unrequested sub-features (e.g., booking requests + confirmation do not imply auto-approval, WhatsApp reminders, or online payments).
-   - Pages: list only actual pages/views, not functional features. If sections/views (product pages, service categories, gallery, booking) are mentioned without a full sitemap or count, mark Pages as "Unclear".
-   - Hosting and deployment: distinguish owning a domain from having purchased hosting or deployment; if a client owns a domain without hosting, mark "Unclear".
+   - Features vs Pages: distinguish functional capabilities (Features) from dedicated page structure (Pages). Requesting that visitors "browse products" or "contact us" confirms the capability under Features, NOT dedicated pages under Pages unless the client explicitly named pages/sections.
+   - Capabilities vs Implementation: if a client says they want to update prices/availability themselves, mark owner-managed updates as Confirmed under Content ownership or Features, and put specific implementation choices (e.g., CMS, admin dashboard) in `unsupported_suggestions` noting that the capability was requested while the interface is undecided.
+   - Do not infer unrequested implementations from general capabilities (e.g., "contact us" does not prove a "contact form"; "browse products" does not prove an "online payment" flow).
+   - Multi-fact sentences: split a single sentence with multiple independent facts into separate atomic `sub_requirements` with their own statuses and attach ONLY the specific supporting clause (rather than the whole sentence) when a precise clause exists (e.g., "We already own a domain, but we haven't selected a hosting provider." -> "Domain ownership": Confirmed with quote "We already own a domain"; "Hosting provider": Unclear with quote "we haven't selected a hosting provider"). Do not let an unresolved clause downgrade a separate confirmed fact (e.g., explicit "green and white" colours remain Confirmed even if visual style is uncertain).
    - Deadline: preserve ALL deadline phrases and timing cues verbatim.
    - Definition of done / Completion criteria: subjective quality or completion expectations belong here as "Unclear" unless measurable acceptance criteria are stated.
-6. Do NOT convert your own ideas into client requirements. Any helpful extra features you think of MUST go into `unsupported_suggestions`, NEVER into `requirements`.
-   - Tailor suggestions to the actual project type (e.g., portfolio -> gallery management & portfolio updates; salon booking -> staff schedules, appointment management & reminder options; e-commerce -> product management, checkout & payment options).
-   - Write neutral, accurate `reason` text for every suggestion. NEVER describe a suggestion as "crucial", "essential", or "required for every website".
+6. Do NOT convert your own ideas into client requirements. Any unrequested product/website functionality (e.g., order management, menu management, notifications, payment gateway) MUST go into `unsupported_suggestions`, NEVER into `requirements`.
+   - Do NOT put hosting provider recommendations in `unsupported_suggestions`; keep `unsupported_suggestions` strictly for unrequested product functionality.
+   - Write neutral, accurate `reason` text explaining which requirement is unspecified and why the suggested implementation is only one possible solution (never invent client behaviour like frequent updates).
 7. Identify any contradictions in `contradictions` (e.g., asking for a "simple" site alongside complex e-commerce).
 
 Return ONLY valid JSON matching this schema:
@@ -130,7 +134,17 @@ def _extract_json_payload(raw_text: str) -> dict:
     if cleaned.startswith("```"):
         cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
         cleaned = re.sub(r"\s*```$", "", cleaned)
-    return json.loads(cleaned)
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        # Extract outermost JSON object and strip trailing commas before } or ]
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end > start:
+            candidate = cleaned[start : end + 1]
+            candidate = re.sub(r",\s*([}\]])", r"\1", candidate)
+            return json.loads(candidate)
+        raise
 
 
 def _parse_retry_after(header_value: str | None) -> float | None:
@@ -227,7 +241,10 @@ async def extract_requirements_with_llm(client_request: str) -> LLMExtractionRes
                     continue
 
                 response.raise_for_status()
-                break
+                body = response.json()
+                content = body["choices"][0]["message"]["content"]
+                parsed = _extract_json_payload(content)
+                return LLMExtractionResult.model_validate(parsed)
             except httpx.TimeoutException as exc:
                 elapsed_ms = int((time.monotonic() - started) * 1000)
                 logger.warning(
@@ -261,19 +278,24 @@ async def extract_requirements_with_llm(client_request: str) -> LLMExtractionRes
                     type(exc).__name__,
                 )
                 raise LLMResponseError(f"Failed to reach LLM API: {exc}") from exc
+            except (KeyError, IndexError, TypeError, json.JSONDecodeError, ValidationError) as exc:
+                logger.warning(
+                    "LLM invalid JSON/schema host=%s model=%s attempt=%d/%d err=%s",
+                    endpoint_host,
+                    model,
+                    attempt + 1,
+                    total_attempts,
+                    type(exc).__name__,
+                )
+                if attempt < MAX_RETRIES:
+                    delay = _compute_backoff_delay(attempt, None, base_delay=0.5)
+                    await asyncio.sleep(delay)
+                    continue
+                if isinstance(exc, ValidationError):
+                    raise LLMResponseError(f"LLM output failed schema validation: {exc}") from exc
+                raise LLMResponseError(f"LLM returned invalid JSON structure: {exc}") from exc
 
-    if response is None:
-        raise LLMResponseError("No response received from LLM API.")
-
-    try:
-        body = response.json()
-        content = body["choices"][0]["message"]["content"]
-        parsed = _extract_json_payload(content)
-        return LLMExtractionResult.model_validate(parsed)
-    except (KeyError, IndexError, TypeError, json.JSONDecodeError) as exc:
-        raise LLMResponseError(f"LLM returned invalid JSON structure: {exc}") from exc
-    except ValidationError as exc:
-        raise LLMResponseError(f"LLM output failed schema validation: {exc}") from exc
+    raise LLMResponseError("No response received from LLM API.")
 
 
 def _find_verbatim_match(text: str, pattern: str) -> str | None:

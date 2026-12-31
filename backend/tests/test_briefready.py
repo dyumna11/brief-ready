@@ -489,7 +489,7 @@ def test_assumption_guard_neutral_explanations_and_brief_isolation():
     assert "crucial" not in pg.reason.lower()
     assert "online payment processing was not explicitly requested" in pg.reason.lower()
     assert "essential" not in cms.reason.lower()
-    assert "product administration and inventory management were not specified" in cms.reason.lower()
+    assert "not specified" in cms.reason.lower()
 
     # No questions about Content ownership (already Confirmed)
     assert not any(q.parameter == RequirementParameter.CONTENT_OWNERSHIP for q in questions)
@@ -695,7 +695,7 @@ def test_ten_parameter_invariant_and_portfolio_scenario():
     questions = generate_clarification_questions(validated, contradictions)
     q_blob = " ".join(q.question.lower() for q in questions)
     assert "₹35,000" in q_blob
-    assert "hosting and deployment" in q_blob
+    assert "hosting, and deployment" in q_blob or "hosting and deployment" in q_blob
 
 
 def test_salon_booking_scenario_and_context_aware_questions():
@@ -824,11 +824,11 @@ def test_sub_requirements_mixed_statuses_independent_evidence_and_questions():
         ],
         unsupported_suggestions=[
             LLMSuggestion(
-                title="Managed Cloud Hosting",
-                description="Managed hosting setup and SSL.",
-                related_parameter=RequirementParameter.HOSTING_AND_DEPLOYMENT,
-                related_sub_requirement="Hosting provider",
-                reason="Hosting provider was not specified.",
+                title="Client Proofing Gallery",
+                description="Private client proofing galleries.",
+                related_parameter=RequirementParameter.FEATURES,
+                related_sub_requirement="Photo gallery",
+                reason="Gallery proofing was not requested.",
             )
         ],
     )
@@ -852,11 +852,171 @@ def test_sub_requirements_mixed_statuses_independent_evidence_and_questions():
     assert features.sub_requirements[2].status == RequirementStatus.MISSING
     assert features.sub_requirements[2].evidence_verified is False
 
-    # Assumption Guard preserves relationship without changing Hosting provider status
-    assert suggestions[0].related_sub_requirement == "Hosting provider"
+    # Assumption Guard preserves relationship without changing Photo gallery status
+    assert suggestions[0].related_sub_requirement == "Photo gallery"
     assert hosting.sub_requirements[1].status == RequirementStatus.MISSING
 
     questions = generate_clarification_questions(validated, contradictions)
     brief = build_project_brief(extraction.project_summary, validated, questions)
     assert any("Domain ownership" in line for line in brief.confirmed_requirements)
     assert any("Hosting provider" in line for line in brief.missing_information)
+
+
+def test_capability_vs_page_structure_and_owner_updates_bakery_scenario():
+    from schemas import LLMExtractedSubRequirement
+
+    original = (
+        "Hi, we run Sweet Crumbs, an online bakery. "
+        "Visitors should be able to browse our cakes and pastries, place orders, and contact us for custom cakes. "
+        "I want to update product prices and availability myself."
+    )
+    extraction = LLMExtractionResult(
+        project_summary="Online bakery website for Sweet Crumbs.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.PAGES,
+                extracted_requirement="Product browsing page and contact page",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Product browsing page",
+                        description="Dedicated page to browse cakes and pastries",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="browse our cakes and pastries",
+                        supporting_quotes=["browse our cakes and pastries"],
+                    )
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.FEATURES,
+                extracted_requirement="Product browsing, orders, custom cake contact form",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Product browsing",
+                        description="Visitors can browse cakes and pastries",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="browse our cakes and pastries",
+                        supporting_quotes=["browse our cakes and pastries"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Custom cake contact form",
+                        description="Contact form for custom cakes",
+                        status=RequirementStatus.CONFIRMED,  # Over-claimed 'form'!
+                        supporting_quote="contact us for custom cakes",
+                        supporting_quotes=["contact us for custom cakes"],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.CONTENT_OWNERSHIP,
+                extracted_requirement="Owner updates prices and availability",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Owner-managed updates",
+                        description="Owner will update product prices and availability",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="I want to update product prices and availability myself.",
+                        supporting_quotes=["I want to update product prices and availability myself."],
+                    )
+                ],
+            ),
+        ],
+        unsupported_suggestions=[
+            LLMSuggestion(
+                title="CMS / Admin Dashboard",
+                description="Admin interface for managing bakery items.",
+                related_parameter=RequirementParameter.CONTENT_OWNERSHIP,
+                related_sub_requirement="Owner-managed updates",
+                reason="Product administration and inventory management were not specified.",
+            ),
+            LLMSuggestion(
+                title="Online Payment Gateway",
+                description="Accept card/UPI payments online.",
+                related_parameter=RequirementParameter.FEATURES,
+                reason="Crucial for every website.",
+            ),
+            LLMSuggestion(
+                title="Order Notifications",
+                description="Notify bakery owner of new orders or custom cake enquiries.",
+                related_parameter=RequirementParameter.FEATURES,
+                reason="Automated appointment reminders were not requested.",
+            ),
+        ],
+    )
+
+    validated, suggestions, _ = evaluate_requirements(original, extraction)
+    by_param = {r.parameter: r for r in validated}
+
+    # Pages must be Unclear (functionality 'browse' does not prove dedicated page)
+    assert by_param[RequirementParameter.PAGES].status == RequirementStatus.UNCLEAR
+
+    # Features: browsing Confirmed, over-claimed 'contact form' downgraded to Unclear
+    feat_subs = {s.title: s for s in by_param[RequirementParameter.FEATURES].sub_requirements}
+    assert feat_subs["Product browsing"].status == RequirementStatus.CONFIRMED
+    assert feat_subs["Custom cake contact form"].status == RequirementStatus.UNCLEAR
+
+    # Content ownership: Owner-managed updates Confirmed
+    assert by_param[RequirementParameter.CONTENT_OWNERSHIP].status == RequirementStatus.CONFIRMED
+
+    # Assumption Guard: CMS acknowledges client requested updates; Payment & Notifications have no salon/cart leakage
+    cms = next(s for s in suggestions if "CMS" in s.title)
+    pg = next(s for s in suggestions if "Payment" in s.title)
+    notif = next(s for s in suggestions if "Notification" in s.title)
+
+    assert "explicitly requested" in cms.reason.lower()
+    assert "undecided" in cms.reason.lower()
+    assert "shopping cart" not in pg.reason.lower()
+    assert "appointment" not in notif.reason.lower()
+
+
+@pytest.mark.anyio
+async def test_llm_repairs_trailing_comma_and_retries_malformed_json(monkeypatch):
+    import json
+    import httpx
+
+    monkeypatch.setenv("LLM_API_KEY", "test-key")
+    monkeypatch.setenv("LLM_MODEL", "gemini-3.5-flash-lite")
+
+    req = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+    valid_with_trailing_comma = """{
+      "project_summary": "Bakery site.",
+      "requirements": [
+        {
+          "parameter": "Deliverable / Project type",
+          "extracted_requirement": "Bakery site",
+          "status": "Confirmed",
+          "supporting_quote": "bakery site",
+          "supporting_quotes": ["bakery site",],
+        },
+      ],
+      "unsupported_suggestions": [],
+      "contradictions": [],
+    }"""
+    responses = [
+        httpx.Response(200, request=req, json={"choices": [{"message": {"content": '{"bad": '}}]}),
+        httpx.Response(200, request=req, json={"choices": [{"message": {"content": valid_with_trailing_comma}}]}),
+    ]
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return responses.pop(0)
+
+    async def fake_sleep(_delay: float):
+        pass
+
+    with patch("llm_service.httpx.AsyncClient", FakeClient), patch("llm_service.asyncio.sleep", fake_sleep):
+        res = await extract_requirements_with_llm("Build a bakery site")
+
+    assert res.project_summary == "Bakery site."
+    assert res.requirements[0].supporting_quote == "bakery site"

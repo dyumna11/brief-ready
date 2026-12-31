@@ -1,0 +1,806 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from requirement_engine import evaluate_requirements, run_validation_checks
+from schemas import (
+    LLMExtractedRequirement,
+    LLMExtractedSubRequirement,
+    LLMExtractionResult,
+    RequirementParameter,
+    RequirementStatus,
+    ReviewPriority,
+)
+from validation_pipeline import (
+    detect_contradictions,
+    validate_completeness,
+    validate_cross_parameter_consistency,
+)
+
+
+def test_semantic_validator_rejects_payment_inference_from_place_orders():
+    original = "Customers can place orders on our bakery site."
+    extraction = LLMExtractionResult(
+        project_summary="Bakery ordering site.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.FEATURES,
+                extracted_requirement="Online payment processing",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Online payment processing",
+                        description="Accept online card/UPI payments at checkout",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="Customers can place orders",
+                        supporting_quotes=["Customers can place orders"],
+                    )
+                ],
+            )
+        ],
+    )
+    validated, _, _ = evaluate_requirements(original, extraction)
+    feat = next(r for r in validated if r.parameter == RequirementParameter.FEATURES)
+    sub = feat.sub_requirements[0]
+    assert sub.status == RequirementStatus.UNCLEAR
+    assert sub.review_priority == ReviewPriority.HIGH
+    assert "does not establish that online payment processing is required" in sub.explanation.lower()
+
+
+def test_negative_statement_not_confirmed_as_positive_feature():
+    original = "We want a bakery site, but no online payments and we don't want user accounts."
+    extraction = LLMExtractionResult(
+        project_summary="Bakery site without payments or accounts.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.FEATURES,
+                extracted_requirement="Online payments",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Online payments",
+                        description="Online payment integration",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="no online payments",
+                        supporting_quotes=["no online payments"],
+                    )
+                ],
+            )
+        ],
+    )
+    validated, _, _ = evaluate_requirements(original, extraction)
+    feat = next(r for r in validated if r.parameter == RequirementParameter.FEATURES)
+    assert feat.sub_requirements[0].status == RequirementStatus.UNCLEAR
+    assert feat.sub_requirements[0].review_priority == ReviewPriority.HIGH
+
+
+def test_completeness_validator_flags_omitted_currency_and_negation():
+    original = "My budget is ₹75,000 and we want no blog section."
+    extraction = LLMExtractionResult(
+        project_summary="Website project.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.BUDGET,
+                extracted_requirement="Not mentioned",
+                status=RequirementStatus.MISSING,
+            )
+        ],
+    )
+    validated, _, _ = evaluate_requirements(original, extraction)
+    completeness, _, _, _ = run_validation_checks(original, validated)
+    assert any("₹75,000" in w for w in completeness)
+    assert any("no blog" in w.lower() for w in completeness)
+
+
+def test_cross_parameter_consistency_flags_duplicates_and_responsive_in_features():
+    original = "It should work smoothly on mobile phones and desktops and have a dark theme."
+    extraction = LLMExtractionResult(
+        project_summary="Responsive dark theme site.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.FEATURES,
+                extracted_requirement="Responsive design",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Responsive design",
+                        description="Works smoothly on mobile phones and desktops",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="work smoothly on mobile phones and desktops",
+                        supporting_quotes=["work smoothly on mobile phones and desktops"],
+                    )
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.DESIGN_AND_STYLE,
+                extracted_requirement="Responsive design",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Responsive design",
+                        description="Works smoothly on mobile phones and desktops",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="work smoothly on mobile phones and desktops",
+                        supporting_quotes=["work smoothly on mobile phones and desktops"],
+                    )
+                ],
+            ),
+        ],
+    )
+    validated, _, _ = evaluate_requirements(original, extraction)
+    consistency, recommendations, issues = validate_cross_parameter_consistency(validated)
+    assert any("responsive behaviour" in w.lower() for w in consistency)
+    assert any("duplicate requirement" in w.lower() for w in consistency)
+    assert len(recommendations) == 1
+    assert recommendations[0].current_parameter == RequirementParameter.FEATURES
+    assert recommendations[0].recommended_parameter == RequirementParameter.DEFINITION_OF_DONE
+    assert any(i.state.value == "Correction suggested" for i in issues)
+
+
+def test_contradiction_detector_covers_all_conflict_categories():
+    text = (
+        "Build a simple website with full e-commerce and user accounts. "
+        "We need it ASAP, but no rush. Launch in 2 weeks or 3 months. "
+        "Use a dark theme with bright white minimal and heavy animations. "
+        "No online payments, must have online checkout. "
+        "I will provide all content, and you write all copy."
+    )
+    found = detect_contradictions(text)
+    blob = " ".join(found).lower()
+    assert "scope contradiction" in blob
+    assert "timeline contradiction" in blob
+    assert "timeline inconsistency" in blob
+    assert "design contradiction" in blob
+    assert "functional contradiction" in blob
+    assert "content ownership contradiction" in blob
+
+
+def test_semantic_deduplication_confirmed_updates_and_budget_range_questions():
+    from clarification_engine import generate_clarification_questions
+
+    original = (
+        "Our two business managers will update product prices and availability. "
+        "We want a modern design with neutral colours. "
+        "Our budget is ₹60,000–₹75,000."
+    )
+    extraction = LLMExtractionResult(
+        project_summary="Business site with manager-maintained pricing.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.DESIGN_AND_STYLE,
+                extracted_requirement="Modern design, neutral colours, no brand guidelines",
+                status=RequirementStatus.UNCLEAR,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Visual style",
+                        description="Modern design",
+                        status=RequirementStatus.UNCLEAR,
+                        supporting_quote="modern design",
+                        supporting_quotes=["modern design"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Colour palette",
+                        description="Neutral colours",
+                        status=RequirementStatus.UNCLEAR,
+                        supporting_quote="neutral colours",
+                        supporting_quotes=["neutral colours"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Brand guidelines",
+                        description="Not mentioned",
+                        status=RequirementStatus.MISSING,
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.CONTENT_OWNERSHIP,
+                extracted_requirement="Two business managers update prices and availability",
+                status=RequirementStatus.UNCLEAR,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Price and availability updates",
+                        description="Two business managers will update product prices and availability",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="two business managers will update product prices and availability",
+                        supporting_quotes=["two business managers will update product prices and availability"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Product update workflow",
+                        description="How updates are published",
+                        status=RequirementStatus.UNCLEAR,
+                        supporting_quote="update product prices and availability",
+                        supporting_quotes=["update product prices and availability"],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.BUDGET,
+                extracted_requirement="₹60,000–₹75,000",
+                status=RequirementStatus.UNCLEAR,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Budget range",
+                        description="₹60,000–₹75,000",
+                        status=RequirementStatus.UNCLEAR,
+                        supporting_quote="Our budget is ₹60,000–₹75,000.",
+                        supporting_quotes=["Our budget is ₹60,000–₹75,000."],
+                    )
+                ],
+            ),
+        ],
+    )
+
+    validated, _, contradictions = evaluate_requirements(original, extraction)
+    questions = generate_clarification_questions(validated, contradictions)
+
+    # Only ONE Design question (Visual style + Colour palette + Brand guidelines merged)
+    design_qs = [q for q in questions if q.parameter == RequirementParameter.DESIGN_AND_STYLE]
+    assert len(design_qs) == 1
+
+    # Suppressed "who will update" ownership question since two business managers are Confirmed
+    content_qs = [q for q in questions if q.parameter == RequirementParameter.CONTENT_OWNERSHIP]
+    assert not any("who will" in q.question.lower() for q in content_qs)
+
+    # Full budget range ₹60,000–₹75,000 preserved in Budget question
+    budget_qs = [q for q in questions if q.parameter == RequirementParameter.BUDGET]
+    assert len(budget_qs) == 1
+    assert "₹60,000–₹75,000" in budget_qs[0].question
+    assert "spending limit" in budget_qs[0].question.lower()
+
+
+def test_negation_exclusions_constraints_and_uncertain_preferences():
+    from clarification_engine import generate_clarification_questions
+
+    original = (
+        "We do not need online payments. "
+        "The project must not exceed ₹50,000. "
+        "We haven't selected a hosting provider. "
+        "We don't want customer accounts. "
+        "The website should never collect payment information. "
+        "We might not need a mobile application."
+    )
+    extraction = LLMExtractionResult(
+        project_summary="Website with explicit exclusions and budget cap.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.FEATURES,
+                extracted_requirement="Exclusions and uncertain mobile app",
+                status=RequirementStatus.UNCLEAR,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Online payments",
+                        description="Excluded: do not need online payments",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="We do not need online payments.",
+                        supporting_quotes=["We do not need online payments."],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Customer accounts",
+                        description="Excluded: do not want customer accounts",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="We don't want customer accounts.",
+                        supporting_quotes=["We don't want customer accounts."],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Payment info collection",
+                        description="Prohibited: never collect payment information",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="The website should never collect payment information.",
+                        supporting_quotes=["The website should never collect payment information."],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Mobile application",
+                        description="Client might not need a mobile application",
+                        status=RequirementStatus.CONFIRMED,  # Should be downgraded to Unclear!
+                        supporting_quote="We might not need a mobile application.",
+                        supporting_quotes=["We might not need a mobile application."],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.BUDGET,
+                extracted_requirement="Maximum ₹50,000",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Maximum budget constraint",
+                        description="Must not exceed ₹50,000",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="The project must not exceed ₹50,000.",
+                        supporting_quotes=["The project must not exceed ₹50,000."],
+                    )
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.HOSTING_AND_DEPLOYMENT,
+                extracted_requirement="Hosting provider not selected",
+                status=RequirementStatus.UNCLEAR,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Hosting provider",
+                        description="Hosting provider has not been selected yet",
+                        status=RequirementStatus.CONFIRMED,  # Should be downgraded to Unclear!
+                        supporting_quote="We haven't selected a hosting provider.",
+                        supporting_quotes=["We haven't selected a hosting provider."],
+                    )
+                ],
+            ),
+        ],
+    )
+
+    validated, _, contradictions = evaluate_requirements(original, extraction)
+    by_param = {r.parameter: r for r in validated}
+
+    feat_subs = {s.title: s for s in by_param[RequirementParameter.FEATURES].sub_requirements}
+    assert feat_subs["Online payments"].status == RequirementStatus.CONFIRMED
+    assert feat_subs["Customer accounts"].status == RequirementStatus.CONFIRMED
+    assert feat_subs["Payment info collection"].status == RequirementStatus.CONFIRMED
+    assert feat_subs["Mobile application"].status == RequirementStatus.UNCLEAR
+
+    budget = by_param[RequirementParameter.BUDGET]
+    assert budget.status == RequirementStatus.CONFIRMED
+    assert budget.sub_requirements[0].status == RequirementStatus.CONFIRMED
+
+    hosting = by_param[RequirementParameter.HOSTING_AND_DEPLOYMENT]
+    assert hosting.status == RequirementStatus.UNCLEAR
+
+    questions = generate_clarification_questions(validated, contradictions)
+    # Budget is a confirmed hard cap, so no "firm ceiling?" question should be asked
+    assert not any(q.parameter == RequirementParameter.BUDGET for q in questions)
+
+
+def test_design_contradiction_assigned_to_design_parameter():
+    from clarification_engine import generate_clarification_questions
+    from schemas import LLMSuggestion
+
+    original = (
+        "We are Green Bowl restaurant. We will provide menu content and prices. "
+        "We want a dark theme and bright white minimal design."
+    )
+    extraction = LLMExtractionResult(
+        project_summary="Green Bowl restaurant website.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.DESIGN_AND_STYLE,
+                extracted_requirement="Dark theme and bright white minimal",
+                status=RequirementStatus.UNCLEAR,
+                supporting_quote="We want a dark theme and bright white minimal design.",
+            )
+        ],
+        unsupported_suggestions=[
+            LLMSuggestion(
+                title="Content Management System (CMS)",
+                description="Admin dashboard for menu updates.",
+                related_parameter=RequirementParameter.CONTENT_OWNERSHIP,
+                reason="Menu management was requested.",
+            )
+        ],
+    )
+    validated, suggestions, contradictions = evaluate_requirements(original, extraction)
+    assert any("Design contradiction" in c for c in contradictions)
+
+    questions = generate_clarification_questions(validated, contradictions)
+    contra_qs = [q for q in questions if "conflicting requirement" in q.question.lower()]
+    assert len(contra_qs) == 1
+    assert contra_qs[0].parameter == RequirementParameter.DESIGN_AND_STYLE
+
+    # Assumption Guard distinguishes initial menu content from ongoing CMS updates
+    cms = suggestions[0]
+    assert "initial content" in cms.reason.lower()
+    assert "not specified" in cms.reason.lower()
+
+
+def test_overlapping_deliverable_detection_distinct_features_preserved_and_revalidate():
+    from fastapi.testclient import TestClient
+    from main import app
+
+    client = TestClient(app)
+    original = (
+        "Hi, we run Sweet Crumbs, an online bakery. "
+        "Visitors should be able to browse our cakes and pastries and view product details. "
+        "It should work smoothly on mobile phones and desktops. "
+        "I want to update product prices and availability myself."
+    )
+    extraction = LLMExtractionResult(
+        project_summary="Online bakery website.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.DELIVERABLE_TYPE,
+                extracted_requirement="Online bakery website",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Business type",
+                        description="Online bakery",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="Sweet Crumbs, an online bakery.",
+                        supporting_quotes=["Sweet Crumbs, an online bakery."],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Deliverable",
+                        description="Website for the business",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="Sweet Crumbs, an online bakery.",
+                        supporting_quotes=["Sweet Crumbs, an online bakery."],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.FEATURES,
+                extracted_requirement="Browse cakes, product details, responsive",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Product browsing",
+                        description="Browse cakes and pastries",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="browse our cakes and pastries",
+                        supporting_quotes=["browse our cakes and pastries"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Product details",
+                        description="View product details",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="view product details",
+                        supporting_quotes=["view product details"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Responsive compatibility",
+                        description="Works smoothly on mobile phones and desktops",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="work smoothly on mobile phones and desktops",
+                        supporting_quotes=["work smoothly on mobile phones and desktops"],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.CONTENT_OWNERSHIP,
+                extracted_requirement="Owner updates prices and availability",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Owner-managed updates",
+                        description="Update product prices and availability myself",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="I want to update product prices and availability myself.",
+                        supporting_quotes=["I want to update product prices and availability myself."],
+                    )
+                ],
+            ),
+        ],
+    )
+
+    validated, _, _ = evaluate_requirements(original, extraction)
+    _, recs, issues = validate_cross_parameter_consistency(validated)
+
+    # Overlapping Business type + Deliverable flagged; distinct Product browsing + Product details NOT flagged
+    dup_issues = [i for i in issues if i.category == "duplicate"]
+    assert len(dup_issues) == 1
+    assert dup_issues[0].parameter == RequirementParameter.DELIVERABLE_TYPE
+    assert dup_issues[0].state.value == "Correction suggested"
+
+    # Cross-parameter recommendation for Responsive compatibility
+    assert len(recs) == 1
+    assert recs[0].recommended_parameter == RequirementParameter.DEFINITION_OF_DONE
+
+    # Simulate user accepting the move and calling /revalidate
+    moved_sub = validated[2].sub_requirements.pop(2)
+    validated[9].sub_requirements = [moved_sub]
+
+    resp = client.post(
+        "/revalidate",
+        json={
+            "client_request": original,
+            "requirements": [r.model_dump() for r in validated],
+            "contradictions": [],
+            "project_summary": extraction.project_summary,
+        },
+    )
+    assert resp.status_code == 200
+    reval = resp.json()
+    assert len(reval["cross_parameter_recommendations"]) == 0
+    # Evidence preserved after move
+    dod = next(r for r in reval["requirements"] if r["parameter"] == "Definition of done / Completion criteria")
+    assert dod["sub_requirements"][0]["supporting_quote"] == "work smoothly on mobile phones and desktops"
+    # Clarification questions ask for product count / additional categories & update frequency
+    q_blob = " ".join(q["question"].lower() for q in reval["clarification_questions"])
+    assert "how many products" in q_blob
+    assert "how frequently" in q_blob
+
+
+def test_multi_fact_sentences_and_exclusion_registry():
+    from clarification_engine import build_project_brief, generate_clarification_questions
+    from schemas import LLMSuggestion
+    from validation_pipeline import extract_explicit_exclusions
+
+    original = (
+        "We own a domain but have not purchased hosting. "
+        "We want a shopping cart but do not want online payments. "
+        "We will provide initial content but want to update it ourselves later. "
+        "We need email notifications but do not want WhatsApp. "
+        "The budget is ₹50,000 and must not be exceeded."
+    )
+    extraction = LLMExtractionResult(
+        project_summary="Multi-fact store with explicit exclusions.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.HOSTING_AND_DEPLOYMENT,
+                extracted_requirement="Domain owned, hosting not purchased",
+                status=RequirementStatus.UNCLEAR,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Domain ownership",
+                        description="Client owns a domain",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="We own a domain but have not purchased hosting.",
+                        supporting_quotes=["We own a domain but have not purchased hosting."],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Hosting provider",
+                        description="Have not purchased hosting",
+                        status=RequirementStatus.CONFIRMED,  # Should be downgraded to Unclear
+                        supporting_quote="We own a domain but have not purchased hosting.",
+                        supporting_quotes=["We own a domain but have not purchased hosting."],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.FEATURES,
+                extracted_requirement="Shopping cart, email notifications, no online payments, no WhatsApp",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Shopping cart",
+                        description="Shopping cart requested",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="We want a shopping cart but do not want online payments.",
+                        supporting_quotes=["We want a shopping cart but do not want online payments."],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Online payments exclusion",
+                        description="Excluded: do not want online payments",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="We want a shopping cart but do not want online payments.",
+                        supporting_quotes=["We want a shopping cart but do not want online payments."],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Email notifications",
+                        description="Email notifications required",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="We need email notifications but do not want WhatsApp.",
+                        supporting_quotes=["We need email notifications but do not want WhatsApp."],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="WhatsApp exclusion",
+                        description="Excluded: do not want WhatsApp",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="We need email notifications but do not want WhatsApp.",
+                        supporting_quotes=["We need email notifications but do not want WhatsApp."],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.CONTENT_OWNERSHIP,
+                extracted_requirement="Client provides initial content and updates it later",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Initial content",
+                        description="Client provides initial content",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="We will provide initial content but want to update it ourselves later.",
+                        supporting_quotes=["We will provide initial content but want to update it ourselves later."],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Ongoing self-updates",
+                        description="Client wants to update content themselves later",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="We will provide initial content but want to update it ourselves later.",
+                        supporting_quotes=["We will provide initial content but want to update it ourselves later."],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.BUDGET,
+                extracted_requirement="Maximum ₹50,000",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Maximum budget",
+                        description="Budget is ₹50,000 and must not be exceeded",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="The budget is ₹50,000 and must not be exceeded.",
+                        supporting_quotes=["The budget is ₹50,000 and must not be exceeded."],
+                    )
+                ],
+            ),
+        ],
+        unsupported_suggestions=[
+            LLMSuggestion(
+                title="Online Payment Gateway",
+                description="Accept online card/UPI payments.",
+                related_parameter=RequirementParameter.FEATURES,
+                reason="Useful for online stores.",
+            ),
+            LLMSuggestion(
+                title="WhatsApp Notifications",
+                description="Send WhatsApp order alerts.",
+                related_parameter=RequirementParameter.FEATURES,
+                reason="Popular messaging channel.",
+            ),
+            LLMSuggestion(
+                title="Content Management System (CMS)",
+                description="Admin dashboard for content updates.",
+                related_parameter=RequirementParameter.CONTENT_OWNERSHIP,
+                reason="Helps manage updates.",
+            ),
+        ],
+    )
+
+    validated, suggestions, contradictions = evaluate_requirements(original, extraction)
+    exclusions = extract_explicit_exclusions(original, validated)
+    by_param = {r.parameter: r for r in validated}
+
+    # Hosting: Domain Confirmed, Hosting Unclear
+    hosting_subs = {s.title: s for s in by_param[RequirementParameter.HOSTING_AND_DEPLOYMENT].sub_requirements}
+    assert hosting_subs["Domain ownership"].status == RequirementStatus.CONFIRMED
+    assert hosting_subs["Hosting provider"].status == RequirementStatus.UNCLEAR
+
+    # Budget: Confirmed hard cap
+    assert by_param[RequirementParameter.BUDGET].status == RequirementStatus.CONFIRMED
+
+    # Exclusions registry populated and permanently excluded suggestions suppressed
+    excl_blob = " ".join(e.affected_feature.lower() for e in exclusions)
+    assert "online payments" in excl_blob
+    assert "whatsapp" in excl_blob
+    assert not any("payment" in s.title.lower() for s in suggestions)
+    assert not any("whatsapp" in s.title.lower() for s in suggestions)
+
+    # CMS suggestion acknowledges requested self-updates
+    cms = next(s for s in suggestions if "CMS" in s.title)
+    assert "explicitly requested" in cms.reason.lower()
+
+    # Clarification questions do not ask about excluded online payments
+    questions = generate_clarification_questions(validated, contradictions, exclusions)
+    assert not any("pay online" in q.question.lower() for q in questions)
+
+    brief = build_project_brief(extraction.project_summary, validated, questions, exclusions)
+    assert len(brief.excluded_requirements) >= 2
+
+
+def test_independent_domain_hosting_and_colour_vs_style_cases():
+    from clarification_engine import generate_clarification_questions
+
+    # Case A: "We own the domain, but haven't selected hosting."
+    orig_a = "We own the domain, but haven't selected hosting."
+    ext_a = LLMExtractionResult(
+        project_summary="Domain owned, hosting pending.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.HOSTING_AND_DEPLOYMENT,
+                extracted_requirement="Domain owned, hosting not selected",
+                status=RequirementStatus.UNCLEAR,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Hosting and domain",
+                        description="We own the domain, but haven't selected hosting.",
+                        status=RequirementStatus.UNCLEAR,
+                        supporting_quote=orig_a,
+                        supporting_quotes=[orig_a],
+                    )
+                ],
+            )
+        ],
+    )
+    val_a, _, contra_a = evaluate_requirements(orig_a, ext_a)
+    hosting_a = next(r for r in val_a if r.parameter == RequirementParameter.HOSTING_AND_DEPLOYMENT)
+    subs_a = {s.title: s for s in hosting_a.sub_requirements}
+    assert subs_a["Domain ownership"].status == RequirementStatus.CONFIRMED
+    assert subs_a["Domain ownership"].supporting_quote == "We own the domain"
+    assert subs_a["Hosting provider"].status == RequirementStatus.UNCLEAR
+    assert subs_a["Hosting provider"].supporting_quote == "haven't selected hosting"
+
+    qs_a = generate_clarification_questions(val_a, contra_a)
+    hosting_qs = [q for q in qs_a if q.parameter == RequirementParameter.HOSTING_AND_DEPLOYMENT]
+    assert len(hosting_qs) == 1
+    assert "hosting provider" in hosting_qs[0].question.lower()
+    assert "deployment" in hosting_qs[0].question.lower()
+    assert "domain registration" not in hosting_qs[0].question.lower()
+
+    # Case B: "I want green and white colours, but I'm unsure whether the overall style should be simple or luxurious."
+    orig_b = "I want green and white colours, but I'm unsure whether the overall style should be simple or luxurious."
+    ext_b = LLMExtractionResult(
+        project_summary="Green and white colours, uncertain style.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.DESIGN_AND_STYLE,
+                extracted_requirement="Green and white colours; unsure if simple or luxurious",
+                status=RequirementStatus.UNCLEAR,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Colour palette",
+                        description="Green and white colours",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="I want green and white colours",
+                        supporting_quotes=["I want green and white colours"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Visual style",
+                        description="Unsure whether simple or luxurious",
+                        status=RequirementStatus.CONFIRMED,  # Should downgrade to Unclear
+                        supporting_quote="I'm unsure whether the overall style should be simple or luxurious.",
+                        supporting_quotes=["I'm unsure whether the overall style should be simple or luxurious."],
+                    ),
+                ],
+            )
+        ],
+    )
+    val_b, _, _ = evaluate_requirements(orig_b, ext_b)
+    design_b = next(r for r in val_b if r.parameter == RequirementParameter.DESIGN_AND_STYLE)
+    subs_b = {s.title: s for s in design_b.sub_requirements}
+    assert subs_b["Colour palette"].status == RequirementStatus.CONFIRMED
+    assert subs_b["Visual style"].status == RequirementStatus.UNCLEAR
+
+    # Case C: "I might use green and white, but haven't decided on the colours."
+    orig_c = "I might use green and white, but haven't decided on the colours."
+    ext_c = LLMExtractionResult(
+        project_summary="Uncertain colour palette.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.DESIGN_AND_STYLE,
+                extracted_requirement="Undecided colours",
+                status=RequirementStatus.UNCLEAR,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Colour palette",
+                        description="Might use green and white, undecided",
+                        status=RequirementStatus.CONFIRMED,  # Should downgrade to Unclear
+                        supporting_quote=orig_c,
+                        supporting_quotes=[orig_c],
+                    )
+                ],
+            )
+        ],
+    )
+    val_c, _, _ = evaluate_requirements(orig_c, ext_c)
+    design_c = next(r for r in val_c if r.parameter == RequirementParameter.DESIGN_AND_STYLE)
+    assert design_c.sub_requirements[0].status == RequirementStatus.UNCLEAR
+
+    # Case D: "We own a domain and have selected AWS for hosting."
+    orig_d = "We own a domain and have selected AWS for hosting."
+    ext_d = LLMExtractionResult(
+        project_summary="Domain and AWS hosting confirmed.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.HOSTING_AND_DEPLOYMENT,
+                extracted_requirement="Domain owned, AWS hosting selected",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Domain ownership",
+                        description="Client owns a domain",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="We own a domain",
+                        supporting_quotes=["We own a domain"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Hosting provider",
+                        description="AWS selected for hosting",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="have selected AWS for hosting",
+                        supporting_quotes=["have selected AWS for hosting"],
+                    ),
+                ],
+            )
+        ],
+    )
+    val_d, _, _ = evaluate_requirements(orig_d, ext_d)
+    hosting_d = next(r for r in val_d if r.parameter == RequirementParameter.HOSTING_AND_DEPLOYMENT)
+    assert hosting_d.status == RequirementStatus.CONFIRMED
+    assert hosting_d.sub_requirements[0].status == RequirementStatus.CONFIRMED
+    assert hosting_d.sub_requirements[1].status == RequirementStatus.CONFIRMED

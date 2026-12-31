@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Check, Pencil, ShieldAlert, X } from 'lucide-react'
+import { Check, Pencil, Plus, ShieldAlert, ThumbsDown, ThumbsUp, X } from 'lucide-react'
 
 const STATUS_STYLES = {
   Confirmed: 'bg-emerald-50 text-emerald-700 ring-emerald-200',
@@ -11,12 +11,22 @@ export default function RequirementsTable({
   requirements,
   originalRequest,
   onUpdateSubRequirement,
+  onAddSubRequirement,
+  onRemoveSubRequirement,
 }) {
-  const [editingKey, setEditingKey] = useState(null) // `${parameter}::${subId}`
+  const [editingKey, setEditingKey] = useState(null)
   const [draftText, setDraftText] = useState('')
   const [draftStatus, setDraftStatus] = useState('Unclear')
   const [draftQuote, setDraftQuote] = useState('')
   const [editError, setEditError] = useState('')
+
+  const [addingParam, setAddingParam] = useState(null)
+  const [newTitle, setNewTitle] = useState('')
+  const [newDesc, setNewDesc] = useState('')
+  const [newStatus, setNewStatus] = useState('Confirmed')
+  const [newQuote, setNewQuote] = useState('')
+  const [addError, setAddError] = useState('')
+  const [actionError, setActionError] = useState('')
 
   const startEdit = (parameter, sub) => {
     setEditingKey(`${parameter}::${sub.id}`)
@@ -30,6 +40,7 @@ export default function RequirementsTable({
           : []
     setDraftQuote(existingQuotes.join(' | '))
     setEditError('')
+    setActionError('')
   }
 
   const cancelEdit = () => {
@@ -45,14 +56,12 @@ export default function RequirementsTable({
 
     if (draftStatus === 'Confirmed') {
       if (quotes.length === 0) {
-        setEditError(
-          'No supporting quote, no Confirmed. Paste an exact quote from the client request or choose Unclear/Missing.'
-        )
+        setEditError('Exact quote required for Confirmed.')
         return
       }
       const invalid = quotes.find((q) => !originalRequest.includes(q))
       if (invalid) {
-        setEditError(`Quote not found verbatim in original request: "${invalid}"`)
+        setEditError(`Quote not found verbatim: "${invalid}"`)
         return
       }
     }
@@ -60,7 +69,7 @@ export default function RequirementsTable({
     if (draftStatus === 'Unclear' && quotes.length > 0) {
       const invalid = quotes.find((q) => !originalRequest.includes(q))
       if (invalid) {
-        setEditError(`Quote not found verbatim in original request: "${invalid}"`)
+        setEditError(`Quote not found verbatim: "${invalid}"`)
         return
       }
     }
@@ -76,57 +85,182 @@ export default function RequirementsTable({
         draftStatus === 'Missing'
           ? true
           : finalQuotes.length > 0 && finalQuotes.every((q) => originalRequest.includes(q)),
-      validation_note: 'Manually reviewed and updated by user.',
+      validation_note: 'Updated by user.',
     })
     setEditingKey(null)
     setEditError('')
+  }
+
+  const handleApprove = (parameter, sub) => {
+    setActionError('')
+    const quotes =
+      sub.supporting_quotes && sub.supporting_quotes.length > 0
+        ? sub.supporting_quotes
+        : sub.supporting_quote
+          ? [sub.supporting_quote]
+          : []
+    onUpdateSubRequirement(parameter, sub.id, {
+      ...sub,
+      status: 'Confirmed',
+      supporting_quote: quotes[0] || null,
+      supporting_quotes: quotes,
+      evidence_verified: true,
+      user_approved: true,
+      validation_note: 'Approved by user.',
+    })
+  }
+
+  const handleDisapprove = (parameter, sub) => {
+    setActionError('')
+    onRemoveSubRequirement(parameter, sub.id)
+  }
+
+  const startAdd = (parameter) => {
+    setAddingParam(parameter)
+    setNewTitle('')
+    setNewDesc('')
+    setNewStatus('Confirmed')
+    setNewQuote('')
+    setAddError('')
+  }
+
+  const saveAdd = (parameter) => {
+    if (!newTitle.trim()) {
+      setAddError('Title is required.')
+      return
+    }
+    const quotes = newQuote
+      .split('|')
+      .map((q) => q.trim())
+      .filter(Boolean)
+
+    if (newStatus === 'Confirmed') {
+      if (quotes.length === 0) {
+        setAddError('Exact quote required for Confirmed.')
+        return
+      }
+      const invalid = quotes.find((q) => !originalRequest.includes(q))
+      if (invalid) {
+        setAddError(`Quote not found verbatim: "${invalid}"`)
+        return
+      }
+    }
+
+    onAddSubRequirement(parameter, {
+      id: `user-${Date.now()}`,
+      title: newTitle.trim(),
+      description: newDesc.trim() || newTitle.trim(),
+      status: newStatus,
+      supporting_quote: newStatus === 'Missing' ? null : quotes[0] || null,
+      supporting_quotes: newStatus === 'Missing' ? [] : quotes,
+      evidence_verified: true,
+      validation_note: 'Added by user.',
+      explanation: '',
+    })
+    setAddingParam(null)
+    setAddError('')
   }
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white shadow-xs">
       <div className="border-b border-slate-200 px-6 py-4">
         <h2 className="text-base font-semibold text-slate-900">
-          Requirement Analysis (10 Parameters &amp; Atomic Sub-Requirements)
+          Extracted Requirements
         </h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Each sub-requirement has its own independent status and verbatim quote. Parameter badges show an aggregation of their sub-requirements.
-        </p>
+        {actionError && (
+          <p className="mt-1.5 text-xs font-medium text-rose-600">{actionError}</p>
+        )}
       </div>
 
       <div className="divide-y divide-slate-200">
         {requirements.map((req) => {
           const subs = req.sub_requirements || []
-          const summary = req.sub_summary || {
-            confirmed: subs.filter((s) => s.status === 'Confirmed').length,
-            unclear: subs.filter((s) => s.status === 'Unclear').length,
-            missing: subs.filter((s) => s.status === 'Missing').length,
-          }
+          const isAdding = addingParam === req.parameter
 
           return (
-            <div key={req.parameter} className="p-6">
-              {/* Parameter Header + Aggregate Summary */}
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h3 className="text-sm font-bold text-slate-900">
-                      {req.parameter}
-                    </h3>
-                    <span
-                      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${
-                        STATUS_STYLES[req.status] || STATUS_STYLES.Missing
-                      }`}
-                    >
-                      {req.status} (Aggregate)
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Sub-requirements summary: {summary.confirmed} Confirmed · {summary.unclear} Unclear · {summary.missing} Missing
-                  </p>
+            <div key={req.parameter} className="px-6 py-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    {req.parameter}
+                  </h3>
+                  <span
+                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${
+                      STATUS_STYLES[req.status] || STATUS_STYLES.Missing
+                    }`}
+                  >
+                    {req.status}
+                  </span>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => startAdd(req.parameter)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add
+                </button>
               </div>
 
-              {/* Sub-Requirements List */}
-              <div className="mt-4 space-y-2.5">
+              {isAdding && (
+                <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/40 p-3 space-y-2">
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <input
+                      type="text"
+                      placeholder="Requirement title..."
+                      value={newTitle}
+                      onChange={(e) => setNewTitle(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    />
+                    <select
+                      value={newStatus}
+                      onChange={(e) => setNewStatus(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                    >
+                      <option value="Confirmed">Confirmed</option>
+                      <option value="Unclear">Unclear</option>
+                      <option value="Missing">Missing</option>
+                    </select>
+                    <input
+                      type="text"
+                      disabled={newStatus === 'Missing'}
+                      placeholder={newStatus === 'Missing' ? 'No quote' : 'Exact quote from request...'}
+                      value={newQuote}
+                      onChange={(e) => setNewQuote(e.target.value)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:bg-slate-100 focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    placeholder="Description..."
+                    value={newDesc}
+                    onChange={(e) => setNewDesc(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                  />
+                  {addError && <p className="text-xs font-medium text-rose-600">{addError}</p>}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => saveAdd(req.parameter)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddingParam(null)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-3 space-y-2">
                 {subs.map((sub) => {
                   const key = `${req.parameter}::${sub.id}`
                   const isEditing = editingKey === key
@@ -140,7 +274,7 @@ export default function RequirementsTable({
                   return (
                     <div
                       key={sub.id}
-                      className="rounded-xl border border-slate-200 bg-slate-50/50 p-4"
+                      className="rounded-xl border border-slate-200 bg-slate-50/50 px-4 py-3"
                     >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
@@ -175,7 +309,7 @@ export default function RequirementsTable({
                                 rows={2}
                                 value={draftText}
                                 onChange={(e) => setDraftText(e.target.value)}
-                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
                               />
                               <input
                                 type="text"
@@ -183,8 +317,8 @@ export default function RequirementsTable({
                                 disabled={draftStatus === 'Missing'}
                                 placeholder={
                                   draftStatus === 'Missing'
-                                    ? 'No quote for Missing'
-                                    : 'Exact quote(s) from request (separate multiple with |)...'
+                                    ? 'No quote'
+                                    : 'Exact quote(s) separated by |...'
                                 }
                                 onChange={(e) => setDraftQuote(e.target.value)}
                                 className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 disabled:bg-slate-100 focus:border-indigo-500 focus:outline-none"
@@ -197,14 +331,13 @@ export default function RequirementsTable({
                             </div>
                           ) : (
                             <>
-                              <p className="mt-1 text-xs text-slate-700">
-                                {sub.description}
-                              </p>
-                              {sub.explanation && (
-                                <p className="mt-1 text-[11px] text-slate-500">
-                                  {sub.explanation}
-                                </p>
-                              )}
+                              {sub.description &&
+                                sub.description !== 'Not mentioned' &&
+                                sub.description !== sub.title && (
+                                  <p className="mt-1 text-xs text-slate-700">
+                                    {sub.description}
+                                  </p>
+                                )}
                               {!sub.evidence_verified && (
                                 <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-rose-600">
                                   <ShieldAlert className="h-3.5 w-3.5" />
@@ -212,11 +345,11 @@ export default function RequirementsTable({
                                 </p>
                               )}
                               {quotes.length > 0 && (
-                                <div className="mt-2 space-y-1">
+                                <div className="mt-1.5 space-y-1">
                                   {quotes.map((q, idx) => (
                                     <blockquote
                                       key={idx}
-                                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs italic text-slate-700"
+                                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs italic text-slate-600"
                                     >
                                       “{q}”
                                     </blockquote>
@@ -227,13 +360,13 @@ export default function RequirementsTable({
                           )}
                         </div>
 
-                        <div className="shrink-0">
+                        <div className="flex shrink-0 items-center gap-1.5">
                           {isEditing ? (
-                            <div className="inline-flex items-center gap-1.5">
+                            <>
                               <button
                                 type="button"
                                 onClick={() => saveEdit(req.parameter, sub)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700"
                               >
                                 <Check className="h-3.5 w-3.5" />
                                 Save
@@ -241,21 +374,43 @@ export default function RequirementsTable({
                               <button
                                 type="button"
                                 onClick={cancelEdit}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                               >
                                 <X className="h-3.5 w-3.5" />
                                 Cancel
                               </button>
-                            </div>
+                            </>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => startEdit(req.parameter, sub)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                              Edit
-                            </button>
+                            <>
+                              {sub.status !== 'Confirmed' && (
+                                <button
+                                  type="button"
+                                  title="Approve as Confirmed"
+                                  onClick={() => handleApprove(req.parameter, sub)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                                >
+                                  <ThumbsUp className="h-3 w-3" />
+                                  Approve
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                title="Disapprove / Remove"
+                                onClick={() => handleDisapprove(req.parameter, sub)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-100"
+                              >
+                                <ThumbsDown className="h-3 w-3" />
+                                Disapprove
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => startEdit(req.parameter, sub)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                Edit
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>

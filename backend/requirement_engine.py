@@ -5,16 +5,29 @@ import re
 from evidence_validator import validate_quotes
 from schemas import (
     ALL_PARAMETERS,
+    CrossParameterRecommendation,
+    ExplicitExclusion,
     LLMExtractedRequirement,
     LLMExtractedSubRequirement,
     LLMExtractionResult,
     LLMSuggestion,
     RequirementParameter,
     RequirementStatus,
+    ReviewPriority,
     SubRequirementSummary,
     UnsupportedSuggestion,
     ValidatedRequirement,
     ValidatedSubRequirement,
+    ValidationIssue,
+    ValidationIssueState,
+)
+from validation_pipeline import (
+    assign_review_priority,
+    detect_contradictions,
+    extract_explicit_exclusions,
+    validate_completeness,
+    validate_cross_parameter_consistency,
+    validate_semantic_alignment,
 )
 
 VAGUE_TIME_PATTERNS = re.compile(
@@ -66,7 +79,7 @@ VAGUE_COMPLETION_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 HOSTING_UNRESOLVED_PATTERNS = re.compile(
-    r"\b(haven't purchased|not purchased|no hosting|need hosting|not decided|haven't decided|who will manage|yet)\b",
+    r"\b(haven't purchased|not purchased|haven't selected|not selected|no hosting|need hosting|not decided|haven't decided|who will manage|yet)\b",
     re.IGNORECASE,
 )
 PAGE_SECTION_CUE = re.compile(
@@ -80,7 +93,7 @@ MISSING_EXPLANATIONS: dict[RequirementParameter, str] = {
     RequirementParameter.FEATURES: "Specific functional capabilities or integrations were not described.",
     RequirementParameter.DESIGN_AND_STYLE: "No visual direction, brand guidelines, or reference sites were provided.",
     RequirementParameter.CONTENT_OWNERSHIP: "It is unclear who will supply copy, photography, or ongoing content updates.",
-    RequirementParameter.HOSTING_AND_DEPLOYMENT: "No domain ownership, hosting provider, or deployment environment was mentioned.",
+    RequirementParameter.HOSTING_AND_DEPLOYMENT: "Domain registration, hosting provider, and deployment responsibility are undecided.",
     RequirementParameter.DEADLINE: "No target launch date, milestone schedule, or timeframe was provided.",
     RequirementParameter.BUDGET: "No budget range, ceiling, or commercial model was mentioned.",
     RequirementParameter.APPROVAL_RESPONSIBILITY: "It is unclear who holds final sign-off and feedback authority.",
@@ -149,6 +162,11 @@ def _is_vague_confirmed(
             return "Timeline uses tentative or relative phrasing (e.g., 'ideally', 'if possible', 'ASAP', 'a few weeks') without a firm launch date."
 
     if parameter == RequirementParameter.BUDGET:
+        is_hard_cap = bool(
+            re.search(r"\b(must not exceed|not exceed|don't want.*exceed|capped at|maximum|no more than)\b", quote, re.IGNORECASE)
+        )
+        if is_hard_cap and CONCRETE_CURRENCY.search(quote):
+            return None
         if TENTATIVE_BUDGET_PATTERNS.search(quote) or TENTATIVE_BUDGET_PATTERNS.search(extracted_requirement):
             return "Budget figure is approximate or subject to scope/feature discussion rather than fixed."
         if VAGUE_BUDGET_PATTERNS.search(quote) and not CONCRETE_CURRENCY.search(quote):
@@ -156,26 +174,49 @@ def _is_vague_confirmed(
 
     if parameter == RequirementParameter.PAGES:
         has_page_count = bool(re.search(r"\b\d+\s*[- ]?\s*pages?\b", combined, re.IGNORECASE))
+        explicit_page_word = bool(re.search(r"\b(pages?|sitemap|navigation|sections?)\b", quote, re.IGNORECASE))
+        if not explicit_page_word:
+            return "Functionality or sections were mentioned, but dedicated page structure or navigation layout was not explicitly specified."
         if not has_page_count and any(
             k in combined.lower() for k in ("product pages", "product details", "gallery", "service categories", "booking", "sitemap", "page count")
         ):
             return "Specific sections/views are mentioned without a complete sitemap or page count."
 
     if parameter == RequirementParameter.DESIGN_AND_STYLE:
-        if UNCERTAIN_DESIGN_PHRASES.search(quote):
-            return "Client expressed a tentative preference or is open to design suggestions without finalised visual direction."
+        title_lower = sub_title.lower()
+        quote_lower = quote.lower()
+        is_colour_sub = any(k in title_lower for k in ("colour", "color", "palette"))
+        if is_colour_sub:
+            has_colour_uncertainty = bool(
+                re.search(
+                    r"\b(might use|may use|haven't decided on (?:the )?colou?rs?|not sure about (?:the )?colou?rs?|open to suggestions?|neutral colou?rs?|prefer(?:ably)?)\b",
+                    quote_lower,
+                )
+            )
+            if has_colour_uncertainty:
+                return "Colour preference is tentative, subjective, or undecided."
+            return None
+
+        if UNCERTAIN_DESIGN_PHRASES.search(quote) or re.search(r"\b(not completely sure|unsure|versus|vs\.?)\b", quote_lower):
+            return "Client expressed uncertainty or conflicting preferences about the overall visual style."
         if VAGUE_COMPLETION_PATTERNS.search(quote):
             return "Design/quality expectation is subjective without concrete visual references or measurable device/browser criteria."
-        words = set(re.findall(r"[a-z]+", quote.lower()))
+        words = set(re.findall(r"[a-z]+", quote_lower))
         has_concrete_design_ref = any(
-            term in quote.lower()
+            term in quote_lower
             for term in ("figma", "brand guideline", "style guide", "hex", "#", "reference", "typography", "logo")
         )
         if (words & VAGUE_DESIGN_TERMS) and not has_concrete_design_ref:
             return "Design direction relies on subjective adjectives (e.g., 'modern', 'minimal', 'simple') without brand guidelines or visual references."
 
     if parameter == RequirementParameter.HOSTING_AND_DEPLOYMENT:
-        is_domain_only = "domain" in quote.lower() and not HOSTING_UNRESOLVED_PATTERNS.search(quote) and "hosting" not in quote.lower()
+        title_lower = sub_title.lower()
+        quote_lower = quote.lower()
+        if "domain" in title_lower and "hosting" not in title_lower and any(
+            d in quote_lower for d in ("own a domain", "own the domain", "already own a domain", "have a domain", "domain is registered")
+        ):
+            return None
+        is_domain_only = "domain" in quote_lower and not HOSTING_UNRESOLVED_PATTERNS.search(quote) and "hosting" not in quote_lower
         if not is_domain_only and HOSTING_UNRESOLVED_PATTERNS.search(quote):
             return "Hosting or deployment status remains undecided or not yet purchased."
 
@@ -189,56 +230,172 @@ def _is_vague_confirmed(
 
     if parameter in (RequirementParameter.DELIVERABLE_TYPE, RequirementParameter.FEATURES):
         lowered = combined.lower()
+        title_desc_lower = f"{sub_title} {extracted_requirement}".lower()
+        quote_lower = quote.lower()
+        if "contact form" in title_desc_lower and "form" not in quote_lower:
+            return "Client requested a way for visitors to make contact or enquiries, but a specific contact form implementation was not specified."
+        if any(k in title_desc_lower for k in ("cms", "admin dashboard", "admin panel")) and not any(
+            k in quote_lower for k in ("cms", "dashboard", "admin")
+        ):
+            return "Client requested the ability to manage/update content, but the specific management interface (e.g., CMS or admin dashboard) was not specified."
         if any(term in lowered for term in ("simple website", "basic site")) and len(quote.split()) <= 6:
             return "Scope description is high-level and requires concrete functional boundaries."
 
     return None
 
 
-def _neutralize_suggestion_reason(suggestion: LLMSuggestion, project_context: str) -> str:
-    """Ensure AI suggestion reasons are neutral, context-relevant, and never framed as mandatory."""
+def _consolidate_fragmented_subs(
+    param: RequirementParameter,
+    sub_reqs: list[ValidatedSubRequirement],
+) -> list[ValidatedSubRequirement]:
+    """
+    Combine closely related sub-requirements that describe a single underlying
+    decision (e.g., multiple Deadline or Budget clauses) while preserving
+    genuinely independent decisions (e.g., Domain ownership vs Hosting provider).
+    """
+    if param not in (RequirementParameter.DEADLINE, RequirementParameter.BUDGET):
+        return sub_reqs
+    non_missing = [s for s in sub_reqs if s.status != RequirementStatus.MISSING]
+    if len(non_missing) <= 1:
+        return sub_reqs
+
+    merged_quotes: list[str] = []
+    for s in non_missing:
+        for q in s.supporting_quotes:
+            if q not in merged_quotes:
+                merged_quotes.append(q)
+
+    merged_status = (
+        RequirementStatus.CONFIRMED
+        if all(s.status == RequirementStatus.CONFIRMED for s in non_missing)
+        else RequirementStatus.UNCLEAR
+    )
+    merged_title = (
+        "Target launch timeline" if param == RequirementParameter.DEADLINE else "Project budget"
+    )
+    merged_desc = "; ".join(s.description for s in non_missing if s.description)
+    merged_expl = " ".join(dict.fromkeys(s.explanation for s in non_missing if s.explanation))
+    return [
+        ValidatedSubRequirement(
+            id=non_missing[0].id,
+            title=merged_title,
+            description=merged_desc,
+            status=merged_status,
+            supporting_quote=merged_quotes[0] if merged_quotes else None,
+            supporting_quotes=merged_quotes,
+            evidence_verified=all(s.evidence_verified for s in non_missing),
+            validation_note="Consolidated closely related clauses for a single decision.",
+            explanation=merged_expl,
+            review_priority=ReviewPriority.HIGH
+            if any(s.review_priority == ReviewPriority.HIGH for s in non_missing)
+            else ReviewPriority.MEDIUM
+            if any(s.review_priority == ReviewPriority.MEDIUM for s in non_missing)
+            else ReviewPriority.LOW,
+            review_reasons=list(dict.fromkeys(r for s in non_missing for r in s.review_reasons)),
+        )
+    ]
+
+
+def _neutralize_suggestion_reason(
+    suggestion: LLMSuggestion,
+    project_context: str,
+    original_request: str,
+) -> str:
+    """
+    Ensure AI suggestion reasons are neutral, accurate to the current project's
+    context, and never claim a client-stated capability was not requested.
+    """
     title_lower = suggestion.title.lower()
     reason_lower = suggestion.reason.lower()
+    req_lower = original_request.lower()
+
+    owner_update_requested = any(
+        p in req_lower
+        for p in (
+            "update prices",
+            "update product",
+            "update availability",
+            "myself",
+            "ourselves",
+            "our team will update",
+            "we will update",
+            "edit prices",
+        )
+    ) and not any(neg in req_lower for neg in ("haven't decided", "not decided"))
+    has_cart = "shopping cart" in req_lower or "cart" in req_lower
+    has_booking = "booking" in req_lower or "appointment" in req_lower
+
+    if any(k in title_lower for k in ("cms", "content management", "admin", "inventory", "management interface")):
+        if owner_update_requested:
+            return (
+                "The client explicitly requested the ability to update content, prices, or availability "
+                "themselves, but the specific management interface (such as a CMS or admin dashboard) "
+                "remains undecided."
+            )
+        if project_context == "portfolio":
+            return (
+                "Gallery management and ongoing portfolio update workflows were not specified. A CMS is "
+                "only one possible implementation if self-service photo updates are desired."
+            )
+        provides_initial_content = any(
+            p in req_lower for p in ("provide menu", "provide all", "provide the images", "provide photos", "will provide")
+        )
+        if provides_initial_content:
+            return (
+                "The client will supply initial content, while ongoing post-launch updates were not "
+                "specified. A CMS or admin dashboard is only one possible implementation if self-service "
+                "updates are needed later."
+            )
+        if project_context == "booking":
+            return (
+                "Ongoing schedule, service, and appointment management workflows were not specified. "
+                "An admin dashboard is only one possible implementation if staff will manage these in-house."
+            )
+        return (
+            "Ongoing content or catalogue update workflows were not specified. A CMS or admin "
+            "interface is only one possible solution depending on who manages updates after launch."
+        )
 
     if any(k in title_lower for k in ("payment", "checkout", "gateway")):
-        if project_context == "booking":
+        if has_booking:
             return (
                 "Online payment or deposit collection was not requested. Confirm whether clients "
                 "should pay online when booking or pay in person after appointment approval."
             )
-        return (
-            "Online payment processing was not explicitly requested. The shopping cart could "
-            "support online checkout or simply collect product enquiries. Confirm the intended "
-            "purchasing workflow before adding payment integration."
-        )
-
-    if any(k in title_lower for k in ("cms", "content management", "admin", "inventory")):
-        if project_context == "portfolio":
+        if has_cart:
             return (
-                "Gallery management, image organisation, and portfolio update workflows were not "
-                "specified. Clarify how new photos and projects will be uploaded and curated after launch."
-            )
-        if project_context == "booking":
-            return (
-                "Staff schedule management, service/pricing updates, and appointment administration "
-                "were not specified. Clarify how the team will manage bookings and updates after launch."
+                "Online payment processing was not explicitly requested. The shopping cart could "
+                "support online checkout or simply collect product enquiries. Confirm the intended "
+                "purchasing workflow before adding payment integration."
             )
         return (
-            "Product administration and inventory management were not specified in the client's "
-            "request. Clarify how products, pricing, and stock will be updated after launch before "
-            "scoping a CMS."
+            "Online payment processing was not explicitly requested. Clarify whether customers "
+            "should pay online, pay on delivery, or pay through another method."
         )
 
-    if any(k in title_lower for k in ("reminder", "whatsapp", "sms", "notification")):
+    if any(k in title_lower for k in ("notification", "alert", "reminder", "whatsapp", "sms")):
+        if has_booking:
+            return (
+                "Automated appointment reminders were not requested. Confirm whether only booking "
+                "submission acknowledgements are needed or if reminder notifications are desired."
+            )
         return (
-            "Automated appointment reminders were not requested. Confirm whether only booking "
-            "submission acknowledgements are needed or if reminder notifications are desired."
+            f"Automated '{suggestion.title}' notifications were not explicitly requested by the client. "
+            "Confirm whether owner or customer notifications are needed in v1."
         )
 
-    if any(w in reason_lower for w in ("crucial", "essential", "required for every", "must have", "mandatory")):
+    # Guard against prescriptive wording or unrelated industry leakage in LLM-supplied reasons
+    has_prescriptive = any(
+        w in reason_lower for w in ("crucial", "essential", "required for every", "must have", "mandatory")
+    )
+    has_wrong_industry = (
+        ("shopping cart" in reason_lower and not has_cart)
+        or ("appointment" in reason_lower and not has_booking)
+    )
+    if has_prescriptive or has_wrong_industry:
         return (
-            f"'{suggestion.title}' was not requested by the client. Confirm whether this capability "
-            "is desired in v1 before including it in scope or estimates."
+            f"'{suggestion.title}' was not explicitly requested as a specific implementation. "
+            "Confirm with the client whether this capability is needed in v1."
         )
 
     return suggestion.reason
@@ -295,9 +452,29 @@ def _validate_sub_requirement(
     )
 
     if sub.status == RequirementStatus.CONFIRMED:
+        sem_status, sem_explanation, sem_reasons = validate_semantic_alignment(
+            param, sub.title, sub.description, sub.status, valid_quotes
+        )
+        if sem_status != RequirementStatus.CONFIRMED:
+            prelim = ValidatedSubRequirement(
+                id=sub_id,
+                title=sub.title,
+                description=sub.description,
+                status=sem_status,
+                supporting_quote=primary_quote,
+                supporting_quotes=valid_quotes,
+                evidence_verified=True,
+                validation_note="Exact quote(s) verified, but semantic validator flagged an unsupported interpretation or negation.",
+                explanation=sem_explanation or "Semantic interpretation requires human review.",
+            )
+            rp, rr = assign_review_priority(param, prelim, contradictions, sem_reasons)
+            prelim.review_priority = rp
+            prelim.review_reasons = rr
+            return prelim
+
         vague_reason = _is_vague_confirmed(param, combined_quotes, sub.description, sub.title)
         if vague_reason:
-            return ValidatedSubRequirement(
+            prelim = ValidatedSubRequirement(
                 id=sub_id,
                 title=sub.title,
                 description=sub.description,
@@ -308,13 +485,17 @@ def _validate_sub_requirement(
                 validation_note="Exact quote(s) verified, but deterministic rule downgraded Confirmed -> Unclear due to tentative or vague phrasing.",
                 explanation=vague_reason,
             )
+            rp, rr = assign_review_priority(param, prelim, contradictions, [])
+            prelim.review_priority = rp
+            prelim.review_reasons = rr
+            return prelim
 
         if contradictions and param in (
             RequirementParameter.DELIVERABLE_TYPE,
             RequirementParameter.FEATURES,
         ):
-            if any("Scope tension" in c for c in contradictions) and "simple" in combined_quotes.lower():
-                return ValidatedSubRequirement(
+            if any("Scope" in c for c in contradictions) and "simple" in combined_quotes.lower():
+                prelim = ValidatedSubRequirement(
                     id=sub_id,
                     title=sub.title,
                     description=sub.description,
@@ -325,8 +506,12 @@ def _validate_sub_requirement(
                     validation_note="Exact quote(s) verified, but flagged Unclear due to conflicting scope cues in the request.",
                     explanation=contradictions[0],
                 )
+                rp, rr = assign_review_priority(param, prelim, contradictions, ["Scope contradiction detected"])
+                prelim.review_priority = rp
+                prelim.review_reasons = rr
+                return prelim
 
-        return ValidatedSubRequirement(
+        prelim = ValidatedSubRequirement(
             id=sub_id,
             title=sub.title,
             description=sub.description,
@@ -337,8 +522,12 @@ def _validate_sub_requirement(
             validation_note=quote_note,
             explanation="Explicitly stated with verbatim client quote(s).",
         )
+        rp, rr = assign_review_priority(param, prelim, contradictions, [])
+        prelim.review_priority = rp
+        prelim.review_reasons = rr
+        return prelim
 
-    return ValidatedSubRequirement(
+    prelim = ValidatedSubRequirement(
         id=sub_id,
         title=sub.title,
         description=sub.description,
@@ -349,6 +538,10 @@ def _validate_sub_requirement(
         validation_note=quote_note,
         explanation=sub.ambiguity_reason or "Mentioned by client, but requires clearer definition.",
     )
+    rp, rr = assign_review_priority(param, prelim, contradictions, [])
+    prelim.review_priority = rp
+    prelim.review_reasons = rr
+    return prelim
 
 
 def aggregate_parameter_status(sub_reqs: list[ValidatedSubRequirement]) -> RequirementStatus:
@@ -386,7 +579,7 @@ def evaluate_requirements(
 
     project_context = detect_project_context(original_request)
     contradictions = list(
-        dict.fromkeys(extraction.contradictions + _detect_deterministic_contradictions(original_request))
+        dict.fromkeys(extraction.contradictions + detect_contradictions(original_request))
     )
 
     validated: list[ValidatedRequirement] = []
@@ -429,7 +622,38 @@ def evaluate_requirements(
                     )
                 ]
         elif item.sub_requirements:
-            if param == RequirementParameter.PAGES and all(
+            if (
+                param == RequirementParameter.HOSTING_AND_DEPLOYMENT
+                and len(item.sub_requirements) == 1
+                and item.sub_requirements[0].supporting_quote
+            ):
+                q0 = item.sub_requirements[0].supporting_quote
+                q0_lower = q0.lower()
+                if any(d in q0_lower for d in ("own a domain", "own the domain", "already own a domain", "have a domain")) and HOSTING_UNRESOLVED_PATTERNS.search(q0):
+                    # Split into exact clause-level quotes when possible
+                    clauses = [c.strip(" .") for c in re.split(r",?\s+\b(?:but|however|though|while)\b\s+", q0, maxsplit=1, flags=re.IGNORECASE)]
+                    domain_clause = clauses[0] if len(clauses) == 2 and clauses[0] in original_request else q0
+                    hosting_clause = clauses[1] if len(clauses) == 2 and clauses[1] in original_request else q0
+                    raw_subs = [
+                        LLMExtractedSubRequirement(
+                            title="Domain ownership",
+                            description="Client already owns the domain",
+                            status=RequirementStatus.CONFIRMED,
+                            supporting_quote=domain_clause,
+                            supporting_quotes=[domain_clause],
+                        ),
+                        LLMExtractedSubRequirement(
+                            title="Hosting provider",
+                            description="Hosting provider remains undecided",
+                            status=RequirementStatus.UNCLEAR,
+                            supporting_quote=hosting_clause,
+                            supporting_quotes=[hosting_clause],
+                            ambiguity_reason="Hosting provider and hosting configuration are undecided.",
+                        ),
+                    ]
+                else:
+                    raw_subs = item.sub_requirements
+            elif param == RequirementParameter.PAGES and all(
                 s.status == RequirementStatus.MISSING for s in item.sub_requirements
             ):
                 section_match = PAGE_SECTION_CUE.search(original_request)
@@ -468,6 +692,7 @@ def evaluate_requirements(
                 _validate_sub_requirement(original_request, param, raw_sub, sid, contradictions)
             )
 
+        validated_subs = _consolidate_fragmented_subs(param, validated_subs)
         agg_status = aggregate_parameter_status(validated_subs)
         sub_summary = compute_sub_summary(validated_subs)
 
@@ -493,6 +718,17 @@ def evaluate_requirements(
             f"{sub_summary.confirmed} Confirmed, {sub_summary.unclear} Unclear, {sub_summary.missing} Missing."
         )
 
+        param_review_priority = (
+            ReviewPriority.HIGH
+            if any(s.review_priority == ReviewPriority.HIGH for s in validated_subs)
+            else ReviewPriority.MEDIUM
+            if any(s.review_priority == ReviewPriority.MEDIUM for s in validated_subs)
+            else ReviewPriority.LOW
+        )
+        param_review_reasons = list(
+            dict.fromkeys(reason for s in validated_subs for reason in s.review_reasons)
+        )
+
         validated.append(
             ValidatedRequirement(
                 parameter=param,
@@ -506,19 +742,225 @@ def evaluate_requirements(
                 is_relevant=True,
                 sub_requirements=validated_subs,
                 sub_summary=sub_summary,
+                review_priority=param_review_priority,
+                review_reasons=param_review_reasons,
             )
         )
 
-    suggestions = [
-        UnsupportedSuggestion(
-            title=s.title,
-            description=s.description,
-            related_parameter=s.related_parameter,
-            related_sub_requirement=s.related_sub_requirement,
-            reason=_neutralize_suggestion_reason(s, project_context),
-            label="UNSUPPORTED AI SUGGESTION",
+    exclusions = extract_explicit_exclusions(original_request, validated)
+    suggestions: list[UnsupportedSuggestion] = []
+    for s in extraction.unsupported_suggestions:
+        s_blob = f"{s.title} {s.description}".lower()
+        # Hosting provider recommendations are assistant guidance, not unsupported product features
+        if any(
+            h in s_blob
+            for h in ("hosting provider", "hosting setup", "hosting assistance", "managed hosting", "domain and hosting")
+        ):
+            continue
+        matched_excl = next(
+            (
+                e
+                for e in exclusions
+                if (
+                    ("payment" in s_blob and "payment" in e.affected_feature.lower())
+                    or ("whatsapp" in s_blob and "whatsapp" in e.affected_feature.lower())
+                    or ("account" in s_blob and "account" in e.affected_feature.lower())
+                    or (e.affected_feature.lower() in s_blob and len(e.affected_feature) >= 4)
+                )
+            ),
+            None,
         )
-        for s in extraction.unsupported_suggestions
-    ]
+        if matched_excl is not None:
+            if matched_excl.is_temporary:
+                suggestions.append(
+                    UnsupportedSuggestion(
+                        title=s.title,
+                        description=s.description,
+                        related_parameter=s.related_parameter,
+                        related_sub_requirement=s.related_sub_requirement,
+                        reason=(
+                            f"Excluded from current launch scope (\"{matched_excl.supporting_quote}\"). "
+                            "Kept separate as a future roadmap possibility only."
+                        ),
+                        label="FUTURE ROADMAP POSSIBILITY (EXCLUDED AT LAUNCH)",
+                    )
+                )
+            # Permanent exclusions are suppressed from current-scope suggestions
+            continue
+
+        suggestions.append(
+            UnsupportedSuggestion(
+                title=s.title,
+                description=s.description,
+                related_parameter=s.related_parameter,
+                related_sub_requirement=s.related_sub_requirement,
+                reason=_neutralize_suggestion_reason(s, project_context, original_request),
+                label="UNSUPPORTED AI SUGGESTION",
+            )
+        )
 
     return validated, suggestions, contradictions
+
+
+def run_validation_checks(
+    original_request: str,
+    validated_reqs: list[ValidatedRequirement],
+) -> tuple[list[str], list[str], list[CrossParameterRecommendation], list[ValidationIssue]]:
+    """Run completeness and cross-parameter consistency validators."""
+    completeness = validate_completeness(original_request, validated_reqs)
+    consistency, recommendations, issues = validate_cross_parameter_consistency(validated_reqs)
+    all_issues = list(issues)
+    for idx, msg in enumerate(completeness):
+        all_issues.append(
+            ValidationIssue(
+                id=f"vi-comp-{idx + 1}",
+                category="completeness",
+                state=ValidationIssueState.UNRESOLVED,
+                message=msg,
+                reason="Check whether this information from the original request should be captured.",
+            )
+        )
+    return completeness, consistency, recommendations, all_issues
+
+
+def revalidate_requirements(
+    original_request: str,
+    requirements: list[ValidatedRequirement],
+    existing_contradictions: list[str] | None = None,
+) -> tuple[list[ValidatedRequirement], list[str]]:
+    """
+    Revalidate edited or moved sub-requirements against the original request,
+    recalculate summaries and aggregate statuses, and refresh review priorities.
+    """
+    contradictions = list(
+        dict.fromkeys((existing_contradictions or []) + detect_contradictions(original_request))
+    )
+    revalidated: list[ValidatedRequirement] = []
+
+    for req in requirements:
+        updated_subs: list[ValidatedSubRequirement] = []
+        for sub in req.sub_requirements:
+            if sub.user_approved and sub.status == RequirementStatus.CONFIRMED:
+                updated_subs.append(
+                    ValidatedSubRequirement(
+                        id=sub.id,
+                        title=sub.title,
+                        description=sub.description,
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote=sub.supporting_quote,
+                        supporting_quotes=list(sub.supporting_quotes or []),
+                        evidence_verified=True,
+                        validation_note="Approved by user.",
+                        explanation=sub.explanation or "Confirmed by user.",
+                        review_priority=ReviewPriority.LOW,
+                        review_reasons=[],
+                        user_approved=True,
+                    )
+                )
+                continue
+
+            if sub.status == RequirementStatus.MISSING:
+                updated_subs.append(
+                    ValidatedSubRequirement(
+                        id=sub.id,
+                        title=sub.title,
+                        description=sub.description or "Not mentioned",
+                        status=RequirementStatus.MISSING,
+                        supporting_quote=None,
+                        supporting_quotes=[],
+                        evidence_verified=True,
+                        validation_note="No supporting quote expected for Missing sub-requirement.",
+                        explanation=sub.explanation or MISSING_EXPLANATIONS[req.parameter],
+                        review_priority=ReviewPriority.HIGH if req.parameter in (
+                            RequirementParameter.DELIVERABLE_TYPE,
+                            RequirementParameter.FEATURES,
+                            RequirementParameter.BUDGET,
+                            RequirementParameter.DEADLINE,
+                        ) else ReviewPriority.MEDIUM,
+                        review_reasons=[f"{req.parameter.value} is Missing"],
+                    )
+                )
+                continue
+
+            candidate_quotes = list(sub.supporting_quotes or [])
+            if sub.supporting_quote and sub.supporting_quote.strip():
+                candidate_quotes.insert(0, sub.supporting_quote)
+            valid_quotes, invalid_quotes = validate_quotes(original_request, candidate_quotes)
+
+            if not valid_quotes:
+                updated_subs.append(
+                    ValidatedSubRequirement(
+                        id=sub.id,
+                        title=sub.title,
+                        description="Unverified claim removed (no exact quote in request)",
+                        status=RequirementStatus.MISSING,
+                        supporting_quote=None,
+                        supporting_quotes=[],
+                        evidence_verified=False,
+                        validation_note="Revalidation failed: supporting quote(s) not found verbatim in original request.",
+                        explanation="No exact supporting quote existed in the client request. Treated as Missing.",
+                        review_priority=ReviewPriority.HIGH,
+                        review_reasons=["Evidence check failed — requires human verification"],
+                    )
+                )
+                continue
+
+            primary_quote = valid_quotes[0]
+            sem_status, sem_explanation, sem_reasons = validate_semantic_alignment(
+                req.parameter, sub.title, sub.description, sub.status, valid_quotes
+            )
+            final_status = sem_status if sem_status != sub.status else sub.status
+            final_explanation = sem_explanation or sub.explanation
+            rebuilt = ValidatedSubRequirement(
+                id=sub.id,
+                title=sub.title,
+                description=sub.description,
+                status=final_status,
+                supporting_quote=primary_quote,
+                supporting_quotes=valid_quotes,
+                evidence_verified=True,
+                validation_note=(
+                    "Revalidated exact quote(s) in original request."
+                    if not invalid_quotes
+                    else f"Revalidated {len(valid_quotes)} exact quote(s); excluded {len(invalid_quotes)} unverified quote(s)."
+                ),
+                explanation=final_explanation,
+            )
+            rp, rr = assign_review_priority(req.parameter, rebuilt, contradictions, sem_reasons)
+            rebuilt.review_priority = rp
+            rebuilt.review_reasons = rr
+            updated_subs.append(rebuilt)
+
+        agg_status = aggregate_parameter_status(updated_subs)
+        sub_summary = compute_sub_summary(updated_subs)
+        all_quotes = list(dict.fromkeys(q for s in updated_subs for q in s.supporting_quotes))
+        param_rp = (
+            ReviewPriority.HIGH
+            if any(s.review_priority == ReviewPriority.HIGH for s in updated_subs)
+            else ReviewPriority.MEDIUM
+            if any(s.review_priority == ReviewPriority.MEDIUM for s in updated_subs)
+            else ReviewPriority.LOW
+        )
+        param_rr = list(dict.fromkeys(r for s in updated_subs for r in s.review_reasons))
+
+        revalidated.append(
+            ValidatedRequirement(
+                parameter=req.parameter,
+                extracted_requirement="; ".join(
+                    f"{s.title}: {s.description}" for s in updated_subs if s.status != RequirementStatus.MISSING
+                ) or "Not mentioned",
+                status=agg_status,
+                supporting_quote=all_quotes[0] if all_quotes else None,
+                supporting_quotes=all_quotes,
+                evidence_verified=all(s.evidence_verified for s in updated_subs),
+                validation_note="Revalidated after user edit/move.",
+                explanation=f"Aggregated from {len(updated_subs)} sub-requirement(s): {sub_summary.confirmed} Confirmed, {sub_summary.unclear} Unclear, {sub_summary.missing} Missing.",
+                is_relevant=True,
+                sub_requirements=updated_subs,
+                sub_summary=sub_summary,
+                review_priority=param_rp,
+                review_reasons=param_rr,
+            )
+        )
+
+    return revalidated, contradictions

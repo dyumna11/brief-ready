@@ -34,6 +34,33 @@ class PriorityLevel(str, Enum):
     LOW = "Low"
 
 
+class ReviewPriority(str, Enum):
+    HIGH = "High"
+    MEDIUM = "Medium"
+    LOW = "Low"
+
+
+class ValidationIssueState(str, Enum):
+    UNRESOLVED = "Unresolved"
+    CORRECTION_SUGGESTED = "Correction suggested"
+    ACCEPTED = "Accepted"
+    REJECTED = "Rejected"
+    RESOLVED = "Resolved"
+
+
+class ValidationIssue(BaseModel):
+    id: str
+    category: Literal["cross_parameter", "duplicate", "completeness"]
+    state: ValidationIssueState
+    message: str
+    parameter: Optional[RequirementParameter] = None
+    sub_requirement_id: Optional[str] = None
+    sub_requirement_title: Optional[str] = None
+    recommended_parameter: Optional[RequirementParameter] = None
+    merge_target_id: Optional[str] = None
+    reason: Optional[str] = None
+
+
 class LLMExtractedSubRequirement(BaseModel):
     id: str = ""
     title: str
@@ -86,6 +113,9 @@ class ValidatedSubRequirement(BaseModel):
     evidence_verified: bool
     validation_note: str
     explanation: str
+    review_priority: ReviewPriority = ReviewPriority.LOW
+    review_reasons: list[str] = Field(default_factory=list)
+    user_approved: bool = False
 
 
 class SubRequirementSummary(BaseModel):
@@ -106,6 +136,9 @@ class ValidatedRequirement(BaseModel):
     is_relevant: bool = True
     sub_requirements: list[ValidatedSubRequirement] = Field(default_factory=list)
     sub_summary: SubRequirementSummary = Field(default_factory=SubRequirementSummary)
+    review_priority: ReviewPriority = ReviewPriority.LOW
+    review_reasons: list[str] = Field(default_factory=list)
+    user_approved: bool = False
 
 
 class UnsupportedSuggestion(BaseModel):
@@ -126,9 +159,18 @@ class ClarificationQuestion(BaseModel):
     rationale: str
 
 
+class ExplicitExclusion(BaseModel):
+    id: str
+    affected_feature: str
+    supporting_quote: str
+    scope_or_timeframe: str = "Current scope"
+    is_temporary: bool = False
+
+
 class ProjectBrief(BaseModel):
     project_overview: str
     confirmed_requirements: list[str]
+    excluded_requirements: list[str] = Field(default_factory=list)
     unclear_decisions: list[str]
     missing_information: list[str]
     questions_for_client: list[str]
@@ -146,6 +188,35 @@ class GenerateQuestionsRequest(BaseModel):
     contradictions: list[str] = Field(default_factory=list)
 
 
+class RevalidateRequest(BaseModel):
+    client_request: str
+    requirements: list[ValidatedRequirement]
+    contradictions: list[str] = Field(default_factory=list)
+    project_summary: str = ""
+
+
+class RevalidateResponse(BaseModel):
+    summary_counts: dict[str, int]
+    requirements: list[ValidatedRequirement]
+    contradictions: list[str]
+    completeness_warnings: list[str] = Field(default_factory=list)
+    consistency_warnings: list[str] = Field(default_factory=list)
+    cross_parameter_recommendations: list[CrossParameterRecommendation] = Field(default_factory=list)
+    validation_issues: list[ValidationIssue] = Field(default_factory=list)
+    exclusions: list[ExplicitExclusion] = Field(default_factory=list)
+    clarification_questions: list[ClarificationQuestion]
+    brief: ProjectBrief
+
+
+class CrossParameterRecommendation(BaseModel):
+    id: str
+    sub_requirement_id: str
+    sub_requirement_title: str
+    current_parameter: RequirementParameter
+    recommended_parameter: RequirementParameter
+    reason: str
+
+
 class AnalyseResponse(BaseModel):
     mode: Literal["llm", "demo"]
     original_request: str
@@ -154,6 +225,11 @@ class AnalyseResponse(BaseModel):
     requirements: list[ValidatedRequirement]
     unsupported_suggestions: list[UnsupportedSuggestion]
     contradictions: list[str]
+    completeness_warnings: list[str] = Field(default_factory=list)
+    consistency_warnings: list[str] = Field(default_factory=list)
+    cross_parameter_recommendations: list[CrossParameterRecommendation] = Field(default_factory=list)
+    validation_issues: list[ValidationIssue] = Field(default_factory=list)
+    exclusions: list[ExplicitExclusion] = Field(default_factory=list)
     clarification_questions: list[ClarificationQuestion]
     brief: ProjectBrief
     human_review_notice: str

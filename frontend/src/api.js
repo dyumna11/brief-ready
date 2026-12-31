@@ -40,3 +40,20 @@ export async function regenerateQuestions(clientRequest, requirements, contradic
   }
   return res.json()
 }
+
+export async function revalidateBrief(clientRequest, requirements, contradictions = [], projectSummary = '') {
+  const res = await fetch(`${API_BASE}/revalidate`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      client_request: clientRequest,
+      requirements,
+      contradictions,
+      project_summary: projectSummary,
+    }),
+  })
+  if (!res.ok) {
+    throw new Error('Failed to revalidate requirements.')
+  }
+  return res.json()
+}
