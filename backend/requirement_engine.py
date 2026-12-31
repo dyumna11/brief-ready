@@ -177,6 +177,16 @@ def _is_vague_confirmed(
         explicit_page_word = bool(re.search(r"\b(pages?|sitemap|navigation|sections?)\b", quote, re.IGNORECASE))
         if not explicit_page_word:
             return "Functionality or sections were mentioned, but dedicated page structure or navigation layout was not explicitly specified."
+        # Explicitly named individual pages (e.g. "About page", "Home page", "Contact page") are Confirmed
+        explicit_named_page = bool(
+            re.search(
+                r"\b(home|about|contact|pricing|services|gallery|faq|blog|portfolio|menu|checkout|cart|landing|privacy|terms)\s+page\b",
+                combined,
+                re.IGNORECASE,
+            )
+        )
+        if explicit_named_page:
+            return None
         if not has_page_count and any(
             k in combined.lower() for k in ("product pages", "product details", "gallery", "service categories", "booking", "sitemap", "page count")
         ):
@@ -244,19 +254,44 @@ def _is_vague_confirmed(
     return None
 
 
+def _ensure_concrete_value(
+    param: RequirementParameter,
+    description: str,
+    quotes: list[str],
+) -> str:
+    """Ensure Confirmed items contain the actual value (e.g., '₹40,000') rather than a generic category label."""
+    desc = (description or "").strip()
+    quote_blob = " ".join(quotes)
+    if param == RequirementParameter.BUDGET and not CONCRETE_CURRENCY.search(desc):
+        m = re.search(
+            r"([$€£¥₹]\s*\d(?:[\d,]*\d)?(?:\s*[–-]\s*[$€£¥₹]?\s*\d(?:[\d,]*\d)?)?)",
+            quote_blob,
+            re.IGNORECASE,
+        )
+        if m:
+            return m.group(0).strip()
+    if param == RequirementParameter.DEADLINE and not CONCRETE_DATE_OR_DURATION.search(desc):
+        m = CONCRETE_DATE_OR_DURATION.search(quote_blob)
+        if m:
+            return m.group(0).strip()
+    return desc
+
+
 def _consolidate_fragmented_subs(
     param: RequirementParameter,
     sub_reqs: list[ValidatedSubRequirement],
 ) -> list[ValidatedSubRequirement]:
     """
-    Combine closely related sub-requirements that describe a single underlying
-    decision (e.g., multiple Deadline or Budget clauses) while preserving
-    genuinely independent decisions (e.g., Domain ownership vs Hosting provider).
+    Combine closely related vague clauses for a single decision, while preserving
+    separate items for each distinct date/milestone or distinct value.
     """
-    if param not in (RequirementParameter.DEADLINE, RequirementParameter.BUDGET):
+    if param != RequirementParameter.DEADLINE:
         return sub_reqs
     non_missing = [s for s in sub_reqs if s.status != RequirementStatus.MISSING]
     if len(non_missing) <= 1:
+        return sub_reqs
+    # If any sub-requirement has a concrete date/duration, keep separate milestone items
+    if any(CONCRETE_DATE_OR_DURATION.search(f"{s.description} {s.supporting_quote or ''}") for s in non_missing):
         return sub_reqs
 
     merged_quotes: list[str] = []
@@ -270,21 +305,19 @@ def _consolidate_fragmented_subs(
         if all(s.status == RequirementStatus.CONFIRMED for s in non_missing)
         else RequirementStatus.UNCLEAR
     )
-    merged_title = (
-        "Target launch timeline" if param == RequirementParameter.DEADLINE else "Project budget"
-    )
     merged_desc = "; ".join(s.description for s in non_missing if s.description)
     merged_expl = " ".join(dict.fromkeys(s.explanation for s in non_missing if s.explanation))
     return [
         ValidatedSubRequirement(
             id=non_missing[0].id,
-            title=merged_title,
+            title="Target launch timeline",
             description=merged_desc,
             status=merged_status,
+            sourceQuote=merged_quotes[0] if merged_quotes else None,
             supporting_quote=merged_quotes[0] if merged_quotes else None,
             supporting_quotes=merged_quotes,
             evidence_verified=all(s.evidence_verified for s in non_missing),
-            validation_note="Consolidated closely related clauses for a single decision.",
+            validation_note="Consolidated closely related vague clauses for a single decision.",
             explanation=merged_expl,
             review_priority=ReviewPriority.HIGH
             if any(s.review_priority == ReviewPriority.HIGH for s in non_missing)
@@ -461,6 +494,7 @@ def _validate_sub_requirement(
                 title=sub.title,
                 description=sub.description,
                 status=sem_status,
+                sourceQuote=primary_quote,
                 supporting_quote=primary_quote,
                 supporting_quotes=valid_quotes,
                 evidence_verified=True,
@@ -479,6 +513,7 @@ def _validate_sub_requirement(
                 title=sub.title,
                 description=sub.description,
                 status=RequirementStatus.UNCLEAR,
+                sourceQuote=primary_quote,
                 supporting_quote=primary_quote,
                 supporting_quotes=valid_quotes,
                 evidence_verified=True,
@@ -500,6 +535,7 @@ def _validate_sub_requirement(
                     title=sub.title,
                     description=sub.description,
                     status=RequirementStatus.UNCLEAR,
+                    sourceQuote=primary_quote,
                     supporting_quote=primary_quote,
                     supporting_quotes=valid_quotes,
                     evidence_verified=True,
@@ -511,11 +547,13 @@ def _validate_sub_requirement(
                 prelim.review_reasons = rr
                 return prelim
 
+        concrete_desc = _ensure_concrete_value(param, sub.description, valid_quotes)
         prelim = ValidatedSubRequirement(
             id=sub_id,
             title=sub.title,
-            description=sub.description,
+            description=concrete_desc,
             status=RequirementStatus.CONFIRMED,
+            sourceQuote=primary_quote,
             supporting_quote=primary_quote,
             supporting_quotes=valid_quotes,
             evidence_verified=True,
@@ -532,6 +570,7 @@ def _validate_sub_requirement(
         title=sub.title,
         description=sub.description,
         status=RequirementStatus.UNCLEAR,
+        sourceQuote=primary_quote,
         supporting_quote=primary_quote,
         supporting_quotes=valid_quotes,
         evidence_verified=True,
@@ -840,21 +879,28 @@ def revalidate_requirements(
     for req in requirements:
         updated_subs: list[ValidatedSubRequirement] = []
         for sub in req.sub_requirements:
-            if sub.user_approved and sub.status == RequirementStatus.CONFIRMED:
+            if (sub.added_by_user or sub.user_approved) and sub.status == RequirementStatus.CONFIRMED:
+                valid_q = (
+                    sub.sourceQuote or sub.supporting_quote
+                    if not sub.added_by_user
+                    else None
+                )
                 updated_subs.append(
                     ValidatedSubRequirement(
                         id=sub.id,
                         title=sub.title,
                         description=sub.description,
                         status=RequirementStatus.CONFIRMED,
-                        supporting_quote=sub.supporting_quote,
-                        supporting_quotes=list(sub.supporting_quotes or []),
+                        sourceQuote=valid_q,
+                        supporting_quote=valid_q,
+                        supporting_quotes=[] if sub.added_by_user else list(sub.supporting_quotes or []),
                         evidence_verified=True,
-                        validation_note="Approved by user.",
-                        explanation=sub.explanation or "Confirmed by user.",
+                        validation_note="Added by you." if sub.added_by_user else "Approved by user.",
+                        explanation=sub.explanation or ("Added by you." if sub.added_by_user else "Confirmed by user."),
                         review_priority=ReviewPriority.LOW,
                         review_reasons=[],
                         user_approved=True,
+                        added_by_user=sub.added_by_user,
                     )
                 )
                 continue
@@ -914,8 +960,11 @@ def revalidate_requirements(
             rebuilt = ValidatedSubRequirement(
                 id=sub.id,
                 title=sub.title,
-                description=sub.description,
+                description=_ensure_concrete_value(req.parameter, sub.description, valid_quotes)
+                if final_status == RequirementStatus.CONFIRMED
+                else sub.description,
                 status=final_status,
+                sourceQuote=primary_quote,
                 supporting_quote=primary_quote,
                 supporting_quotes=valid_quotes,
                 evidence_verified=True,

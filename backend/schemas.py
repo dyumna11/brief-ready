@@ -108,6 +108,7 @@ class ValidatedSubRequirement(BaseModel):
     title: str
     description: str
     status: RequirementStatus
+    sourceQuote: Optional[str] = None
     supporting_quote: Optional[str] = None
     supporting_quotes: list[str] = Field(default_factory=list)
     evidence_verified: bool
@@ -116,6 +117,7 @@ class ValidatedSubRequirement(BaseModel):
     review_priority: ReviewPriority = ReviewPriority.LOW
     review_reasons: list[str] = Field(default_factory=list)
     user_approved: bool = False
+    added_by_user: bool = False
 
 
 class SubRequirementSummary(BaseModel):

@@ -245,17 +245,12 @@ def detect_contradictions(
             "Scope contradiction: the request describes the project as 'simple' or minimal while also requesting e-commerce or complex application functionality."
         )
 
-    # 2. Timeline contradiction: urgent vs relaxed, or multiple conflicting durations
+    # 2. Timeline contradiction: urgent vs relaxed (multiple distinct dates/milestones are NOT a conflict)
     if any(u in text for u in ("asap", "urgent", "immediately")) and any(
         r in text for r in ("no rush", "take your time", "whenever", "no hurry")
     ):
         contradictions.append(
             "Timeline contradiction: the request contains both urgent ('ASAP') and relaxed ('no rush' / 'whenever') delivery cues."
-        )
-    durations = _DURATION_PATTERN.findall(original_request)
-    if len(set(d.lower() for d in durations)) >= 2:
-        contradictions.append(
-            f"Timeline inconsistency: multiple distinct timeframes mentioned ({', '.join(dict.fromkeys(durations))})."
         )
 
     # 3. Design contradiction: conflicting themes or styles

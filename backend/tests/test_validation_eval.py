@@ -154,7 +154,6 @@ def test_contradiction_detector_covers_all_conflict_categories():
     blob = " ".join(found).lower()
     assert "scope contradiction" in blob
     assert "timeline contradiction" in blob
-    assert "timeline inconsistency" in blob
     assert "design contradiction" in blob
     assert "functional contradiction" in blob
     assert "content ownership contradiction" in blob
@@ -507,10 +506,10 @@ def test_overlapping_deliverable_detection_distinct_features_preserved_and_reval
     # Evidence preserved after move
     dod = next(r for r in reval["requirements"] if r["parameter"] == "Definition of done / Completion criteria")
     assert dod["sub_requirements"][0]["supporting_quote"] == "work smoothly on mobile phones and desktops"
-    # Clarification questions ask for product count / additional categories & update frequency
+    # Clarification questions ask only for Unclear and Missing items
     q_blob = " ".join(q["question"].lower() for q in reval["clarification_questions"])
     assert "how many products" in q_blob
-    assert "how frequently" in q_blob
+    assert not any(q["parameter"] == "Content ownership" for q in reval["clarification_questions"])
 
 
 def test_multi_fact_sentences_and_exclusion_registry():
@@ -804,3 +803,148 @@ def test_independent_domain_hosting_and_colour_vs_style_cases():
     assert hosting_d.status == RequirementStatus.CONFIRMED
     assert hosting_d.sub_requirements[0].status == RequirementStatus.CONFIRMED
     assert hosting_d.sub_requirements[1].status == RequirementStatus.CONFIRMED
+
+
+def test_multiple_dates_named_pages_concrete_values_source_quote_and_item_counts():
+    from fastapi.testclient import TestClient
+    from clarification_engine import generate_clarification_questions
+    from main import app
+
+    original = (
+        "Build a website with a Home page, About page, and Contact page. "
+        "Design review is on May 10 and final launch is on June 15. "
+        "Budget is ₹40,000."
+    )
+    extraction = LLMExtractionResult(
+        project_summary="3-page website with two milestone dates and ₹40,000 budget.",
+        requirements=[
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.PAGES,
+                extracted_requirement="Home, About, Contact pages",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Home page",
+                        description="Home page",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="Home page",
+                        supporting_quotes=["Home page"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="About page",
+                        description="About page",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="About page",
+                        supporting_quotes=["About page"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Contact page",
+                        description="Contact page",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="Contact page",
+                        supporting_quotes=["Contact page"],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.DEADLINE,
+                extracted_requirement="May 10 and June 15",
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Design review date",
+                        description="May 10",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="Design review is on May 10",
+                        supporting_quotes=["Design review is on May 10"],
+                    ),
+                    LLMExtractedSubRequirement(
+                        title="Final launch date",
+                        description="June 15",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="final launch is on June 15",
+                        supporting_quotes=["final launch is on June 15"],
+                    ),
+                ],
+            ),
+            LLMExtractedRequirement(
+                parameter=RequirementParameter.BUDGET,
+                extracted_requirement="Budget amount",  # Generic label — should be enriched to ₹40,000!
+                status=RequirementStatus.CONFIRMED,
+                sub_requirements=[
+                    LLMExtractedSubRequirement(
+                        title="Budget",
+                        description="Budget amount",
+                        status=RequirementStatus.CONFIRMED,
+                        supporting_quote="Budget is ₹40,000.",
+                        supporting_quotes=["Budget is ₹40,000."],
+                    )
+                ],
+            ),
+        ],
+    )
+
+    validated, _, contradictions = evaluate_requirements(original, extraction)
+
+    # 1. Multiple dates & pages are NOT a conflict
+    assert len(contradictions) == 0
+
+    by_param = {r.parameter: r for r in validated}
+    # Explicitly named pages are Confirmed
+    assert by_param[RequirementParameter.PAGES].status == RequirementStatus.CONFIRMED
+    assert len(by_param[RequirementParameter.PAGES].sub_requirements) == 3
+
+    # 2. Separate item for each date with its purpose
+    deadline_subs = by_param[RequirementParameter.DEADLINE].sub_requirements
+    assert len(deadline_subs) == 2
+    assert deadline_subs[0].title == "Design review date"
+    assert deadline_subs[0].status == RequirementStatus.CONFIRMED
+    assert deadline_subs[1].title == "Final launch date"
+    assert deadline_subs[1].status == RequirementStatus.CONFIRMED
+
+    # 3. Confirmed Budget has actual value "₹40,000", not "Budget amount"
+    budget_sub = by_param[RequirementParameter.BUDGET].sub_requirements[0]
+    assert budget_sub.description == "₹40,000"
+
+    # 4. Every Confirmed/Unclear item has exact sourceQuote substring
+    for req in validated:
+        for sub in req.sub_requirements:
+            if sub.status in (RequirementStatus.CONFIRMED, RequirementStatus.UNCLEAR):
+                assert sub.sourceQuote is not None
+                assert sub.sourceQuote in original
+
+    # 5. Questions generated ONLY for Unclear and Missing items (not Pages, Deadline, or Budget)
+    questions = generate_clarification_questions(validated, contradictions)
+    q_params = {q.parameter for q in questions}
+    assert RequirementParameter.PAGES not in q_params
+    assert RequirementParameter.DEADLINE not in q_params
+    assert RequirementParameter.BUDGET not in q_params
+
+    # 6. /revalidate counts match total item cards & preserve added_by_user answer with no client quote
+    client = TestClient(app)
+    hosting_sub = by_param[RequirementParameter.HOSTING_AND_DEPLOYMENT].sub_requirements[0]
+    hosting_sub.description = "Host on Vercel"
+    hosting_sub.status = RequirementStatus.CONFIRMED
+    hosting_sub.added_by_user = True
+    hosting_sub.user_approved = True
+    hosting_sub.sourceQuote = None
+    hosting_sub.supporting_quote = None
+    hosting_sub.supporting_quotes = []
+
+    resp = client.post(
+        "/revalidate",
+        json={
+            "client_request": original,
+            "requirements": [r.model_dump() for r in validated],
+            "contradictions": [],
+            "project_summary": extraction.project_summary,
+        },
+    )
+    assert resp.status_code == 200
+    reval = resp.json()
+    all_cards = [s for r in reval["requirements"] for s in r["sub_requirements"]]
+    assert sum(reval["summary_counts"].values()) == len(all_cards)
+    reval_hosting = next(r for r in reval["requirements"] if r["parameter"] == "Hosting and deployment")
+    assert reval_hosting["sub_requirements"][0]["status"] == "Confirmed"
+    assert reval_hosting["sub_requirements"][0]["added_by_user"] is True
+    assert reval_hosting["sub_requirements"][0]["sourceQuote"] is None

@@ -104,11 +104,11 @@ async def analyse_request(payload: AnalyseRequest) -> AnalyseResponse:
     questions = generate_clarification_questions(validated_reqs, contradictions, exclusions)
     brief = build_project_brief(extraction.project_summary, validated_reqs, questions, exclusions)
 
-    relevant_reqs = [r for r in validated_reqs if r.is_relevant]
+    all_items = [s for r in validated_reqs for s in r.sub_requirements]
     summary_counts = {
-        "confirmed": sum(1 for r in relevant_reqs if r.status == RequirementStatus.CONFIRMED),
-        "unclear": sum(1 for r in relevant_reqs if r.status == RequirementStatus.UNCLEAR),
-        "missing": sum(1 for r in relevant_reqs if r.status == RequirementStatus.MISSING),
+        "confirmed": sum(1 for s in all_items if s.status == RequirementStatus.CONFIRMED),
+        "unclear": sum(1 for s in all_items if s.status == RequirementStatus.UNCLEAR),
+        "missing": sum(1 for s in all_items if s.status == RequirementStatus.MISSING),
     }
 
     return AnalyseResponse(
@@ -155,10 +155,11 @@ def revalidate_endpoint(payload: RevalidateRequest) -> RevalidateResponse:
         questions,
         exclusions,
     )
+    all_items = [s for r in revalidated_reqs for s in r.sub_requirements]
     summary_counts = {
-        "confirmed": sum(1 for r in revalidated_reqs if r.status == RequirementStatus.CONFIRMED),
-        "unclear": sum(1 for r in revalidated_reqs if r.status == RequirementStatus.UNCLEAR),
-        "missing": sum(1 for r in revalidated_reqs if r.status == RequirementStatus.MISSING),
+        "confirmed": sum(1 for s in all_items if s.status == RequirementStatus.CONFIRMED),
+        "unclear": sum(1 for s in all_items if s.status == RequirementStatus.UNCLEAR),
+        "missing": sum(1 for s in all_items if s.status == RequirementStatus.MISSING),
     }
     return RevalidateResponse(
         summary_counts=summary_counts,

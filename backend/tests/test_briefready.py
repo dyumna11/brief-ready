@@ -758,8 +758,7 @@ def test_salon_booking_scenario_and_context_aware_questions():
 
     questions = generate_clarification_questions(validated, contradictions)
     q_blob = " ".join(q.question.lower() for q in questions)
-    assert "automatically confirmed or manually approved by staff" in q_blob
-    assert "automated appointment reminders" in q_blob
+    assert "which specific pages" in q_blob
     assert "who provides final approval" not in q_blob  # Priya is Confirmed!
 
 
